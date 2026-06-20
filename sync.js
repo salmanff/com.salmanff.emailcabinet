@@ -15,6 +15,9 @@ import {
 
 const mail = () => freezr.connections.mail
 
+/** Booleans are persisted as strings in sync_status — read them tolerantly. */
+function truthy (v) { return v === true || v === 'true' }
+
 /**
  * Run a single backup batch for one account.
  * @param {object} account  From listAccounts() — needs connectionName, provider.
@@ -29,7 +32,28 @@ export async function runBackupForAccount (account, options = {}) {
   const sync = (await getSyncStatus(accId)) || {}
   await upsertSyncStatus(accId, { status: 'running', last_error: '' })
 
+  // Once the backward walk has reached the end of history, the archive is COMPLETE:
+  // there can never be an older message to fetch. From then on we only pull NEW mail
+  // via incremental sync, and `complete` must persist (never get recomputed below).
+  if (truthy(sync.complete)) {
+    return runIncrementalForAccount(accId, provider, sync, { stripAttachments, onProgress })
+  }
+
   try {
+    // Seed the incremental cursor at the START of the very first backup run, so any mail
+    // that arrives DURING the (possibly multi-run) backward walk is captured once we switch
+    // to incremental mode. getNewer() with no lastToken returns a baseline token only.
+    if (!sync.sync_token) {
+      try {
+        const seed = await mail().getNewer({ connectionName: accId })
+        sync.sync_token = seed.nextToken || ''
+        await upsertSyncStatus(accId, { sync_token: sync.sync_token })
+      } catch (err) {
+        if (mail().handleTokenExpired(err)) return { aborted: true }
+        console.warn('Could not seed incremental cursor', err)
+      }
+    }
+
     const listRes = await mail().listMessages({
       connectionName: accId,
       limit: batchSize,
@@ -84,6 +108,88 @@ export async function runBackupForAccount (account, options = {}) {
     })
 
     return { archived, attCount, complete, batchSeen: messages.length }
+  } catch (err) {
+    if (mail().handleTokenExpired(err)) return { aborted: true }
+    await upsertSyncStatus(accId, { status: 'error', last_error: err.message })
+    throw err
+  }
+}
+
+/**
+ * Incremental pass for an already-complete account: archive only NEW messages.
+ * Uses getNewer() with the stored sync_token cursor. Never walks the whole mailbox
+ * and never clears `complete`, so a finished backup stays finished.
+ */
+async function runIncrementalForAccount (accId, provider, sync, { stripAttachments, onProgress }) {
+  try {
+    // First time going incremental (or after an expired window): seed the cursor.
+    // getNewer() with no lastToken returns changes:[] plus a fresh nextToken to start from.
+    if (!sync.sync_token) {
+      const seed = await mail().getNewer({ connectionName: accId })
+      await upsertSyncStatus(accId, {
+        sync_token: seed.nextToken || '',
+        complete: true,
+        status: 'idle',
+        last_synced_at: Date.now(),
+        last_error: ''
+      })
+      return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true }
+    }
+
+    const res = await mail().getNewer({ connectionName: accId, lastToken: sync.sync_token })
+
+    // Provider's delta window elapsed (Gmail ~7 days). Re-seed from "now" — there are no
+    // OLDER messages to recover, and newer ones flow in on subsequent runs.
+    if (res.expired) {
+      const seed = await mail().getNewer({ connectionName: accId })
+      await upsertSyncStatus(accId, {
+        sync_token: seed.nextToken || '',
+        complete: true,
+        status: 'idle',
+        last_synced_at: Date.now(),
+        last_error: 'Incremental sync window expired; cursor reset.'
+      })
+      return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true, expired: true }
+    }
+
+    const changes = res.changes || []
+    const added = changes
+      .filter(c => c.type === 'messageAdded' && c.message)
+      .map(c => c.message)
+
+    const existing = await findExistingMessageIds(added.map(m => m.id))
+
+    let archived = 0
+    let attCount = 0
+    let done = 0
+    onProgress({ phase: 'listed', total: added.length, done: 0 })
+
+    for (const meta of added) {
+      done++
+      if (!existing.has(meta.id)) {
+        try {
+          const r = await archiveOne(accId, provider, meta, stripAttachments)
+          archived++
+          attCount += r.attachmentCount
+        } catch (err) {
+          if (mail().handleTokenExpired(err)) return { aborted: true }
+          console.warn('Failed to archive message', meta.id, err)
+        }
+      }
+      onProgress({ phase: 'archiving', total: added.length, done })
+    }
+
+    await upsertSyncStatus(accId, {
+      sync_token: res.nextToken || sync.sync_token || '',
+      complete: true,
+      status: 'idle',
+      messages_archived: (Number(sync.messages_archived) || 0) + archived,
+      attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
+      last_synced_at: Date.now(),
+      last_error: ''
+    })
+
+    return { archived, attCount, complete: true, batchSeen: added.length, incremental: true }
   } catch (err) {
     if (mail().handleTokenExpired(err)) return { aborted: true }
     await upsertSyncStatus(accId, { status: 'error', last_error: err.message })
