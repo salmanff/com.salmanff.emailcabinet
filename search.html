@@ -1,0 +1,77 @@
+<div id="app">
+  <div id="nav-placeholder"></div>
+
+  <!-- Search criteria card -->
+  <div class="ec-card">
+    <h2>Search Archived Emails</h2>
+
+    <div class="form-group">
+      <label for="s-words">Search</label>
+      <input type="text" id="s-words"
+             placeholder="Type words, names or email addresses — leave blank for most recent">
+      <span class="hint">Matches whole words longer than 5 characters, plus email addresses.</span>
+    </div>
+
+    <div class="form-group" style="margin-bottom:14px;">
+      <label>Accounts</label>
+      <div id="account-filters" style="display:flex; flex-wrap:wrap; gap:14px; padding:4px 0; min-height:26px; align-items:center;">
+        <span class="freezr-spinner"></span>
+      </div>
+    </div>
+
+    <!-- Advanced filters (collapsible) -->
+    <details id="advanced-details" style="margin-bottom:14px;">
+      <summary style="cursor:pointer; font-size:0.85rem; font-weight:600; color:#374151; user-select:none; padding:6px 0;">
+        ▸ Advanced filters
+      </summary>
+      <div style="margin-top:12px; display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="s-newer-than">Newer than</label>
+          <input type="date" id="s-newer-than">
+          <span class="hint">Received after this date.</span>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="s-older-than">Older than</label>
+          <input type="date" id="s-older-than">
+          <span class="hint">Received before this date.</span>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="s-larger-than">Larger than (MB)</label>
+          <input type="number" id="s-larger-than" min="0" step="0.1" placeholder="e.g. 5">
+          <span class="hint">Original email size above this threshold.</span>
+        </div>
+      </div>
+    </details>
+
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button id="btn-search" class="btn btn-primary">Search</button>
+      <button id="btn-clear" class="btn btn-secondary">Clear</button>
+      <span id="search-count" style="font-size:0.82rem; color:#6b7280;"></span>
+    </div>
+  </div>
+
+  <!-- Bulk action bar (shown when messages are selected) -->
+  <div id="action-bar" style="display:none; background:#fff; border:1px solid #e2e6ef; border-radius:10px; padding:14px 20px; margin-bottom:16px; display:none; align-items:center; gap:10px; flex-wrap:wrap;">
+    <span id="action-bar-count" style="font-size:0.85rem; color:#374151; font-weight:600; margin-right:6px;"></span>
+    <button id="btn-delete-local" class="btn btn-danger btn-sm">🗑 Delete from archive</button>
+    <button id="btn-trash-server" class="btn btn-secondary btn-sm">📤 Trash on mail server</button>
+    <span id="action-status" style="font-size:0.8rem; color:#6b7280; margin-left:4px;"></span>
+  </div>
+
+  <!-- Results card -->
+  <div class="ec-card">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f0f2f7;">
+      <h2 style="margin-bottom:0; border-bottom:none; padding-bottom:0;">Results</h2>
+      <label id="select-all-wrap" style="display:none; align-items:center; gap:6px; font-size:0.82rem; color:#374151; cursor:pointer;">
+        <input type="checkbox" id="select-all">
+        Select all
+      </label>
+    </div>
+    <div id="results-list" class="results-list">
+      <div class="freezr-spinner-overlay"><div class="freezr-spinner"></div></div>
+    </div>
+    <div id="load-more-wrap" style="text-align:center; margin-top:12px; display:none;">
+      <button id="btn-load-more" class="btn btn-secondary btn-sm">Load more</button>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,118 @@
+{
+  "identifier": "com.salmanff.emailcabinet",
+  "version": "0.02",
+  "display_name": "Email Cabinet",
+  "description": "Back up and search your email archive locally.",
+  "pages": {
+    "index": {
+      "page_title": "Email Cabinet – Status",
+      "html_file": "index.html",
+      "css_files": ["app.css"],
+      "modules": ["index.js"],
+      "Description": "Status page: connected accounts, archive stats, and backup trigger."
+    },
+    "prefs": {
+      "page_title": "Email Cabinet – Preferences",
+      "html_file": "prefs.html",
+      "css_files": ["app.css"],
+      "modules": ["prefs.js"],
+      "Description": "User preferences form: batch size, deletion rules, storage options."
+    },
+    "search": {
+      "page_title": "Email Cabinet – Search",
+      "html_file": "search.html",
+      "css_files": ["app.css"],
+      "modules": ["search.js"],
+      "Description": "Search the local email archive by keywords, date range, and size; supports multi-select with delete/trash bulk actions."
+    }
+  },
+  "files": [
+    { "path": "app.css",    "Description": "Shared stylesheet for all three pages." },
+    { "path": "nav.js",     "Description": "Renders the shared top nav bar and highlights the active page." },
+    { "path": "index.js",   "Description": "Status page entry point: loads accounts, sync status, archive stats." },
+    { "path": "prefs.js",   "Description": "Preferences page entry point: reads and saves the prefs record." },
+    { "path": "search.js",  "Description": "Search page entry point: wires all search/filter/select/bulk-action events." },
+    { "path": "searchData.js", "Description": "Query building and freezr DB/mail calls for the search page (delete, trash, query)." },
+    { "path": "searchUi.js",   "Description": "DOM rendering helpers for the search page (message rows, action bar, select-all state)." },
+    { "path": "sync.js",     "Description": "Backup orchestration: pages a batch, archives messages + attachments into structured folders, advances the cursor." },
+    { "path": "syncData.js", "Description": "All freezr DB access for the backup engine (prefs, sync_status, messages, attachment file lookups, dedup, stats)." },
+    { "path": "eml.js",      "Description": "Pure helpers to build EML files, structured folder/file names, base64-encode attachments, and extract search words." }
+  ],
+  "permissions": [
+    {
+      "name": "mail_read",
+      "type": "use_mail",
+      "description": "Read messages from your connected mail accounts to build a local archive, and modify them (mark read, trash, delete) when you manage your mailbox from the app.",
+      "connection_names": ["*"],
+      "scopes": ["read", "write"]
+    }
+  ],
+  "app_tables": {
+    "files": {
+      "description": "Reserved freezr collection holding uploaded bytes (EMLs + attachments). This app merges the metadata fields below onto each file record via the upload `data` option — documented here for reference; freezr manages the collection itself.",
+      "schema": {
+        "kind":        { "type": "String", "description": "'eml' for archived message files, 'attachment' for stripped attachment files." },
+        "message_id":  { "type": "String", "description": "Provider message ID tying this file to its messages record." },
+        "account_id":  { "type": "String", "description": "Connection name / account this file belongs to." },
+        "filename":    { "type": "String", "description": "Original attachment filename (attachments only). Note: mime_type and size are recorded automatically by freezr on every file record." },
+        "title":       { "type": "String", "description": "Extracted document title, e.g. from PDF metadata (attachments only)." },
+        "description": { "type": "String", "description": "Extracted document description/summary (attachments only)." }
+      }
+    },
+    "messages": {
+      "description": "Archived email metadata (one record per message).",
+      "schema": {
+        "message_id":       { "type": "String",  "description": "Provider's unique message ID (used as natural key)." },
+        "account_id":       { "type": "String",  "description": "Connection name / account identifier." },
+        "thread_id":        { "type": "String",  "description": "Provider thread or conversation ID." },
+        "provider":         { "type": "String",  "description": "'gmail' | 'exchange' | 'imap'." },
+        "from_address":     { "type": "String",  "description": "Sender email address." },
+        "from_name":        { "type": "String",  "description": "Sender display name." },
+        "to_addresses":     { "type": "Array",   "description": "Array of {address, name} objects for To field." },
+        "cc_addresses":     { "type": "Array",   "description": "Array of {address, name} objects for CC field." },
+        "bcc_addresses":    { "type": "Array",   "description": "Array of {address, name} objects for BCC field." },
+        "all_addresses":    { "type": "Array",   "description": "Flat, deduped, lowercased array of all from/to/cc/bcc address strings for search." },
+        "subject":          { "type": "String",  "description": "Email subject line." },
+        "received_at":      { "type": "String",  "description": "Received timestamp (ms since epoch)." },
+        "folders":          { "type": "Array",   "description": "Array of folder/label strings." },
+        "is_read":          { "type": "String",  "description": "Boolean – whether the message is read." },
+        "is_starred":       { "type": "String",  "description": "Boolean – whether the message is starred/flagged." },
+        "has_attachments":  { "type": "String",  "description": "Boolean – whether the message has attachments." },
+        "provider_deleted": { "type": "String",  "description": "Boolean – whether message was deleted on the provider." },
+        "total_size":       { "type": "String",  "description": "Approx original email size in bytes (body text + html + all attachment bytes)." },
+        "search_words":     { "type": "Array",   "description": "Deduped, lowercased words (length > 5) from subject + body, for quick exact-word search. Note: filtering/sorting on received_at or total_size requires a manual index on those fields in your storage backend." },
+        "history_id":       { "type": "String",  "description": "Gmail historyId or Exchange changeKey for incremental sync." },
+        "synced_at":        { "type": "String",  "description": "Timestamp (ms) when this record was last synced." },
+        "eml_path":         { "type": "String",  "description": "Path/_id of the stored EML file in the files collection (e.g. gmailWork/2026-03/<id>.eml)." }
+      }
+    },
+    "sync_status": {
+      "description": "Per-account sync state: progress, cursors, and error info.",
+      "schema": {
+        "account_id":            { "type": "String", "description": "Connection name this record tracks." },
+        "enabled":               { "type": "String", "description": "Boolean – whether this account is selected for backup." },
+        "status":                { "type": "String", "description": "'idle' | 'running' | 'paused' | 'error'." },
+        "history_id":            { "type": "String", "description": "Latest sync cursor (Gmail historyId / Graph changeKey)." },
+        "page_token":            { "type": "String", "description": "Provider pagination cursor for walking through full history; blank when complete." },
+        "sync_token":            { "type": "String", "description": "Incremental getNewer() token used once full history is archived." },
+        "complete":              { "type": "String", "description": "Boolean – whether the full mailbox history has been archived." },
+        "messages_archived":     { "type": "String", "description": "Count of messages successfully archived." },
+        "attachments_archived":  { "type": "String", "description": "Count of attachments stored." },
+        "last_synced_at":        { "type": "String", "description": "Timestamp (ms) of the last successful sync run." },
+        "last_error":            { "type": "String", "description": "Last error message if status is 'error'." },
+        "oldest_archived_at":    { "type": "String", "description": "Timestamp (ms) of the oldest message receivedAt seen in any archived batch for this account." }
+      }
+    },
+    "prefs": {
+      "description": "Single-record user preferences (stored with fixed id 'user_prefs').",
+      "schema": {
+        "batch_size":                  { "type": "String", "description": "Number of emails to fetch per backup session." },
+        "folders":                     { "type": "String", "description": "Comma-separated folder/label names to include (blank = all)." },
+        "delete_on_server_delete":     { "type": "String", "description": "Boolean – remove local copy if deleted on server." },
+        "keep_attachments_on_delete":  { "type": "String", "description": "Boolean – keep attachment files even when message is pruned." },
+        "retention_days":              { "type": "String", "description": "Auto-delete archived emails older than N days (0 = never)." },
+        "strip_attachments":           { "type": "String", "description": "Boolean – save attachments separately, keep EML clean." }
+      }
+    }
+  }
+}

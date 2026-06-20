@@ -1,0 +1,58 @@
+<div id="app">
+  <div id="nav-placeholder"></div>
+
+  <div class="ec-card">
+    <h2>Backup Behaviour</h2>
+
+    <div class="form-group">
+      <label for="pref-batch-size">Batch size (emails per sync run)</label>
+      <input type="number" id="pref-batch-size" min="10" max="500" value="50">
+      <span class="hint">How many emails to fetch from the server in one backup session.</span>
+    </div>
+
+    <div class="ec-notice" style="margin-bottom:18px;">
+      Emails are backed up <strong>most recent first</strong>, then the app works
+      back through your history batch by batch until everything is archived —
+      after which it periodically checks for new mail and changes.
+    </div>
+
+    <div class="form-group">
+      <label for="pref-folders">Folders / labels to include</label>
+      <input type="text" id="pref-folders" placeholder="INBOX, Sent, Work (leave blank for all)">
+      <span class="hint">Comma-separated folder or label names. Leave blank to back up everything.</span>
+    </div>
+  </div>
+
+  <div class="ec-card">
+    <h2>Storage</h2>
+
+    <div class="toggle-row">
+      <div>
+        <div class="toggle-label">Delete locally if deleted on server</div>
+        <div class="toggle-hint">When an email is removed from the mail server, remove it from the archive too.</div>
+      </div>
+      <input type="checkbox" id="pref-delete-on-server-delete">
+    </div>
+
+    <div class="toggle-row">
+      <div>
+        <div class="toggle-label">Strip attachments from EML files</div>
+        <div class="toggle-hint">Save attachments as separate files; keeps EML files small and searchable.</div>
+      </div>
+      <input type="checkbox" id="pref-strip-attachments" checked>
+    </div>
+
+    <div class="toggle-row">
+      <div>
+        <div class="toggle-label">Compress EML files</div>
+        <div class="toggle-hint">GZip EML files on disk to save storage space (not yet implemented).</div>
+      </div>
+      <input type="checkbox" id="pref-compress-eml" disabled>
+    </div>
+  </div>
+
+  <div style="display:flex; gap:12px; align-items:center;">
+    <button id="btn-save-prefs" class="btn btn-primary">Save Preferences</button>
+    <span id="prefs-save-status" style="font-size:0.82rem; color:#6b7280;"></span>
+  </div>
+</div>

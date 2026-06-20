@@ -1,0 +1,55 @@
+<div id="app">
+  <div id="nav-placeholder"></div>
+
+  <!-- Permission notice (shown when use_mail not yet granted) -->
+  <div id="perm-notice" class="ec-notice" style="display:none;">
+    ⚠️ This app needs access to your mail connections. Please grant the
+    <strong>mail_read</strong> permission in
+    <a href="/account/app/settings/com.salmanff.emailcabinet">App Settings</a>.
+  </div>
+
+  <!-- Archive Stats -->
+  <div class="ec-card">
+    <h2>Archive Overview</h2>
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-value" id="stat-messages">—</div>
+        <div class="stat-label">Messages archived</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-value" id="stat-attachments">—</div>
+        <div class="stat-label">Attachments stored</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-value" id="stat-accounts">—</div>
+        <div class="stat-label">Accounts tracked</div>
+      </div>
+      
+    </div>
+  </div>
+
+  <!-- Connected Accounts -->
+  <div class="ec-card">
+    <h2>Connected Accounts</h2>
+    <div id="accounts-list">
+      <div class="freezr-spinner-overlay"><div class="freezr-spinner"></div></div>
+    </div>
+    <div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
+      <button id="btn-run-backup" class="btn btn-primary" disabled>
+        ▶ Run Backup Now
+      </button>
+      <span id="backup-status-text" style="font-size:0.82rem; color:#6b7280;"></span>
+    </div>
+    <div id="backup-progress-wrap" class="ec-progress-wrap" style="display:none;">
+      <div id="backup-progress-bar" class="ec-progress-bar" style="width:0%;"></div>
+    </div>
+  </div>
+
+  <!-- Per-Account Sync Status -->
+  <div class="ec-card">
+    <h2>Sync Status per Account</h2>
+    <div id="sync-status-list">
+      <div class="ec-empty">Select accounts above to see sync details.</div>
+    </div>
+  </div>
+</div>

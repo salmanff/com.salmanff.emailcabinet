@@ -1,0 +1,256 @@
+/* ── Layout ─────────────────────────────────────────────── */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: system-ui, sans-serif;
+  background: #f4f6f9;
+  color: #1a1a2e;
+  min-height: 100vh;
+}
+
+#app {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 16px 60px;
+}
+
+/* ── Top Nav ─────────────────────────────────────────────── */
+.ec-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid #dde1ea;
+  margin-bottom: 24px;
+}
+
+.ec-nav .ec-nav-brand {
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: #2563eb;
+  margin-right: auto;
+  text-decoration: none;
+}
+
+.ec-nav a {
+  text-decoration: none;
+  font-size: 0.88rem;
+  padding: 6px 14px;
+  border-radius: 6px;
+  color: #4b5563;
+  transition: background 0.15s;
+}
+
+.ec-nav a:hover { background: #e5e7eb; }
+.ec-nav a.active {
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ── Section Cards ───────────────────────────────────────── */
+.ec-card {
+  background: #fff;
+  border: 1px solid #e2e6ef;
+  border-radius: 10px;
+  padding: 20px 24px;
+  margin-bottom: 20px;
+}
+
+.ec-card h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+  color: #111827;
+  border-bottom: 1px solid #f0f2f7;
+  padding-bottom: 10px;
+}
+
+/* ── Account Row ─────────────────────────────────────────── */
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+.account-row:last-child { border-bottom: none; }
+
+.account-info { flex: 1; }
+.account-email { font-weight: 500; font-size: 0.9rem; }
+.account-meta  { font-size: 0.78rem; color: #6b7280; margin-top: 2px; }
+
+.account-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: #374151;
+}
+
+/* ── Status Badge ────────────────────────────────────────── */
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.badge-ok     { background: #d1fae5; color: #065f46; }
+.badge-warn   { background: #fef3c7; color: #92400e; }
+.badge-idle   { background: #f3f4f6; color: #6b7280; }
+.badge-error  { background: #fee2e2; color: #991b1b; }
+
+/* ── Progress Bar ────────────────────────────────────────── */
+.ec-progress-wrap {
+  background: #e5e7eb;
+  border-radius: 999px;
+  height: 8px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+.ec-progress-bar {
+  height: 100%;
+  background: #2563eb;
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+/* ── Sync Stats Grid ─────────────────────────────────────── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.stat-box {
+  background: #f8fafc;
+  border: 1px solid #e2e6ef;
+  border-radius: 8px;
+  padding: 14px 16px;
+  text-align: center;
+}
+.stat-box .stat-value { font-size: 1.6rem; font-weight: 700; color: #2563eb; }
+.stat-box .stat-label { font-size: 0.75rem; color: #6b7280; margin-top: 4px; }
+
+/* ── Buttons ─────────────────────────────────────────────── */
+.btn {
+  display: inline-block;
+  padding: 9px 20px;
+  border-radius: 7px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.15s, background 0.15s;
+}
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: #2563eb; color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+.btn-secondary { background: #e5e7eb; color: #374151; }
+.btn-secondary:hover:not(:disabled) { background: #d1d5db; }
+.btn-danger { background: #ef4444; color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #dc2626; }
+.btn-sm { padding: 5px 12px; font-size: 0.8rem; }
+
+/* ── Forms ───────────────────────────────────────────────── */
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.form-group label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #374151;
+}
+.form-group .hint {
+  font-size: 0.75rem;
+  color: #9ca3af;
+  margin-top: -2px;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="date"],
+input[type="email"],
+select,
+textarea {
+  padding: 8px 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 0.88rem;
+  background: #fff;
+  color: #111827;
+  width: 100%;
+  transition: border-color 0.15s;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+.toggle-row:last-child { border-bottom: none; }
+.toggle-label { font-size: 0.88rem; color: #374151; }
+.toggle-hint  { font-size: 0.75rem; color: #9ca3af; margin-top: 2px; }
+
+/* ── Search ──────────────────────────────────────────────── */
+.search-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 600px) { .search-filters { grid-template-columns: 1fr; } }
+
+.results-list { margin-top: 4px; }
+
+.msg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+}
+.msg-row:last-child { border-bottom: none; }
+.msg-row:hover { background: #f9fafb; }
+
+.msg-subject  { font-weight: 600; font-size: 0.9rem; color: #111827; }
+.msg-meta     { font-size: 0.78rem; color: #6b7280; }
+.msg-snippet  { font-size: 0.82rem; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-tags     { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ── Empty / Info States ─────────────────────────────────── */
+.ec-empty {
+  text-align: center;
+  padding: 40px 20px;
+  color: #9ca3af;
+  font-size: 0.88rem;
+}
+.ec-notice {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 7px;
+  padding: 12px 16px;
+  font-size: 0.85rem;
+  margin-bottom: 16px;
+}
+.ec-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: 7px;
+  padding: 12px 16px;
+  font-size: 0.85rem;
+  margin-bottom: 16px;
+}
