@@ -1,6 +1,7 @@
 import { renderNav } from './nav.js'
 import { runBackupForAccount } from './sync.js'
 import { loadPrefs, listSyncStatus, setAccountEnabled, countMessages, countAttachments } from './syncData.js'
+import { initJobControl } from './jobControl.js'
 
 renderNav('index')
 
@@ -27,7 +28,9 @@ init()
 
 async function init () {
   prefs = await loadPrefs()
-  await Promise.all([loadAccounts(), loadArchiveStats()])
+  // Let the background-backup control (run-now) refresh the accounts + stats after a cycle.
+  window.refreshStatusPage = () => Promise.all([loadAccounts(), loadArchiveStats()])
+  await Promise.all([loadAccounts(), loadArchiveStats(), initJobControl()])
 }
 
 // ── Load connected mail accounts ──────────────────────────────────────────────
@@ -102,10 +105,11 @@ function renderSyncStatus (acc) {
     ? `Last synced: <strong>${new Date(sync.last_synced_at).toLocaleString()}</strong>`
     : 'Never synced'
 
+  const fmtFull = (ms) => new Date(Number(ms)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
   const oldestNote = sync.oldest_archived_at
     ? (sync.complete
-        ? `Oldest backed up: <strong>${new Date(Number(sync.oldest_archived_at)).toLocaleDateString()}</strong> <span style="color:#065f46;">✓ all backed up</span>`
-        : `Oldest backed up so far: <strong>${new Date(Number(sync.oldest_archived_at)).toLocaleDateString()}</strong>`)
+        ? `Oldest backed up: <strong>${fmtFull(sync.oldest_archived_at)}</strong> <span style="color:#065f46;">✓ all backed up</span>`
+        : `Oldest backed up so far: <strong>${fmtFull(sync.oldest_archived_at)}</strong>`)
     : ''
 
   return `

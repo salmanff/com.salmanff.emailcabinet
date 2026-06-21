@@ -45,6 +45,28 @@
     </div>
   </div>
 
+  <!-- Background (automatic) Backup -->
+  <div class="ec-card">
+    <h2>Background Backup</h2>
+    <div class="toggle-row">
+      <div>
+        <div class="toggle-label">Automatic background backup</div>
+        <div class="toggle-hint" id="job-toggle-hint">Loading…</div>
+      </div>
+      <label class="account-toggle">
+        <input type="checkbox" id="job-auto-toggle" disabled>
+        On
+      </label>
+    </div>
+    <div id="job-status-line" style="font-size:0.8rem; color:#6b7280; margin-top:10px;">
+      <span class="freezr-spinner"></span>
+    </div>
+    <div style="margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <button id="job-run-now" class="btn btn-secondary btn-sm" disabled>⟳ Run one cycle now</button>
+      <span id="job-run-status" style="font-size:0.8rem; color:#6b7280;"></span>
+    </div>
+  </div>
+
   <!-- Per-Account Sync Status -->
   <div class="ec-card">
     <h2>Sync Status per Account</h2>

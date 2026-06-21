@@ -36,7 +36,17 @@
     { "path": "searchUi.js",   "Description": "DOM rendering helpers for the search page (message rows, action bar, select-all state)." },
     { "path": "sync.js",     "Description": "Backup orchestration: pages a batch, archives messages + attachments into structured folders, advances the cursor." },
     { "path": "syncData.js", "Description": "All freezr DB access for the backup engine (prefs, sync_status, messages, attachment file lookups, dedup, stats)." },
-    { "path": "eml.js",      "Description": "Pure helpers to build EML files, structured folder/file names, base64-encode attachments, and extract search words." }
+    { "path": "eml.js",      "Description": "Pure helpers to build EML files, structured folder/file names, base64-encode attachments, and extract search words." },
+    { "path": "jobControl.js", "Description": "Status-page module: the background-backup on/off switch, run-now button, and job status display (freezr.jobs.ping/run/schedule/unschedule)." },
+    { "path": "jobs/backup/index.mjs", "Description": "Self-contained background backup job: adaptive backfill + new-mail poll, headless EML/attachment uploads, master off switch. Mirrors sync.js/eml.js (cannot import them — jobs are bundled standalone)." }
+  ],
+  "jobs": [
+    {
+      "name": "backup",
+      "schedule": "minutely",
+      "maxRuntime": "300s",
+      "description": "Backs up enabled accounts bit by bit: one batch of older mail per run while backfilling (plus a new-mail check), then just a throttled new-mail check once the archive is complete. Respects the auto_backup_enabled off switch in prefs."
+    }
   ],
   "permissions": [
     {
@@ -45,6 +55,18 @@
       "description": "Read messages from your connected mail accounts to build a local archive, and modify them (mark read, trash, delete) when you manage your mailbox from the app.",
       "connection_names": ["*"],
       "scopes": ["read", "write"]
+    },
+    {
+      "name": "run_backup",
+      "type": "run_job",
+      "job_name": "backup",
+      "description": "Run the background backup job on demand (e.g. the Run-in-background button)."
+    },
+    {
+      "name": "schedule_backup",
+      "type": "schedule_job",
+      "job_name": "backup",
+      "description": "Run the background backup job automatically on a recurring schedule."
     }
   ],
   "app_tables": {
@@ -106,6 +128,7 @@
     "prefs": {
       "description": "Single-record user preferences (stored with fixed id 'user_prefs').",
       "schema": {
+        "auto_backup_enabled":         { "type": "String", "description": "Boolean – master on/off switch for the background backup job. When false, the job does nothing even if scheduled." },
         "batch_size":                  { "type": "String", "description": "Number of emails to fetch per backup session." },
         "folders":                     { "type": "String", "description": "Comma-separated folder/label names to include (blank = all)." },
         "delete_on_server_delete":     { "type": "String", "description": "Boolean – remove local copy if deleted on server." },
