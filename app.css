@@ -25,11 +25,22 @@ body {
 }
 
 .ec-nav .ec-nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   font-weight: 700;
   font-size: 1.1rem;
   color: #2563eb;
   margin-right: auto;
   text-decoration: none;
+}
+
+.ec-nav-logo {
+  width: 50px;
+  height: 50px;
+  border-radius: 7px;
+  object-fit: contain;
+  display: block;
 }
 
 .ec-nav a {
@@ -66,6 +77,13 @@ body {
   padding-bottom: 10px;
 }
 
+.ec-cadence-note {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #6b7280;
+  margin: -4px 0 16px;
+}
+
 /* ── Account Row ─────────────────────────────────────────── */
 .account-row {
   display: flex;
@@ -86,6 +104,75 @@ body {
   gap: 6px;
   font-size: 0.82rem;
   color: #374151;
+}
+
+/* ── Merged Account Card (accounts + sync status) ─────────── */
+.account-card {
+  border: 1px solid #e2e6ef;
+  border-radius: 9px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: #fcfcfd;
+}
+.account-card:last-child { margin-bottom: 0; }
+
+.account-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.account-card-head .account-info { flex: 1; min-width: 0; }
+.account-card-head .account-email { font-weight: 600; font-size: 0.92rem; }
+.account-card-head .account-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.account-sync-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f0f2f7;
+}
+.sync-metric { font-size: 0.78rem; color: #6b7280; }
+.sync-metric .sync-metric-value {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #1f2937;
+  margin-top: 1px;
+}
+.sync-metric .sync-metric-value.muted { color: #9ca3af; font-weight: 600; font-size: 0.82rem; }
+
+.account-sync-error {
+  margin-top: 10px;
+  font-size: 0.78rem;
+  color: #991b1b;
+  background: #fef2f2;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+/* ── Deleted-on-server message (still in archive) ────────── */
+.msg-row.is-deleted { opacity: 0.78; }
+.msg-deleted-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #6b7280;
+  border: 1px solid #e5e7eb;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 /* ── Status Badge ────────────────────────────────────────── */
@@ -228,6 +315,77 @@ input:focus, select:focus, textarea:focus {
 .msg-meta     { font-size: 0.78rem; color: #6b7280; }
 .msg-snippet  { font-size: 0.82rem; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg-tags     { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ── First-run intro + setup checklist ───────────────────── */
+.ec-intro p {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #374151;
+  margin-bottom: 12px;
+}
+.ec-intro p:last-child { margin-bottom: 0; }
+.ec-intro code {
+  background: #f3f4f6;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.85em;
+}
+
+.ec-intro-lead {
+  font-size: 0.88rem;
+  color: #6b7280;
+  margin-bottom: 14px;
+}
+
+.ec-checklist {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ec-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid #e2e6ef;
+  border-radius: 9px;
+  background: #fcfcfd;
+}
+.ec-step.is-done { background: #f6fbf8; border-color: #cfeede; }
+
+.ec-step-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+  background: #e5e7eb;
+  color: #4b5563;
+}
+.ec-step-mark.ec-step-done { background: #10b981; color: #fff; }
+
+.ec-step-body { flex: 1; min-width: 0; }
+.ec-step-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #111827;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ec-step-text {
+  font-size: 0.82rem;
+  color: #6b7280;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.ec-step-action { flex: none; align-self: center; white-space: nowrap; text-decoration: none; }
 
 /* ── Empty / Info States ─────────────────────────────────── */
 .ec-empty {

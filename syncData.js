@@ -76,6 +76,12 @@ export async function countMessages () {
   return rows.length >= STAT_CAP ? STAT_CAP + '+' : rows.length
 }
 
+/** Cheap existence check used by onboarding — does the archive hold anything yet? */
+export async function hasArchivedMessages () {
+  const rows = await freezr.query('messages', {}, { count: 1 })
+  return (rows || []).length > 0
+}
+
 export async function countAttachments () {
   const rows = await freezr.query('files', { kind: 'attachment' }, { count: STAT_CAP })
   return rows.length >= STAT_CAP ? STAT_CAP + '+' : rows.length

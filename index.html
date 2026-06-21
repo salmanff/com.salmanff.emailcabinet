@@ -1,6 +1,15 @@
 <div id="app">
   <div id="nav-placeholder"></div>
 
+  <!-- First-run intro + setup checklist (shown when not yet set up & nothing archived) -->
+  <div id="onboarding-view" style="display:none;"></div>
+
+  <!-- Normal status page (hidden while the intro is shown) -->
+  <div id="normal-content">
+
+  <!-- Getting-started guidance (set up, but archive still empty) -->
+  <div id="getting-started" class="ec-notice" style="display:none;"></div>
+
   <!-- Permission notice (shown when use_mail not yet granted) -->
   <div id="perm-notice" class="ec-notice" style="display:none;">
     ⚠️ This app needs access to your mail connections. Please grant the
@@ -28,9 +37,9 @@
     </div>
   </div>
 
-  <!-- Connected Accounts -->
+  <!-- Connected Accounts + per-account sync status (merged) -->
   <div class="ec-card">
-    <h2>Connected Accounts</h2>
+    <h2>Accounts &amp; Backup Status</h2>
     <div id="accounts-list">
       <div class="freezr-spinner-overlay"><div class="freezr-spinner"></div></div>
     </div>
@@ -48,6 +57,11 @@
   <!-- Background (automatic) Backup -->
   <div class="ec-card">
     <h2>Background Backup</h2>
+    <p class="ec-cadence-note">
+      Runs on an <strong>hourly</strong> schedule: while your mailbox is still being
+      archived it backs up a batch of older mail every hour, then — once an account's
+      archive is complete — it just checks for new mail about <strong>once a day</strong>.
+    </p>
     <div class="toggle-row">
       <div>
         <div class="toggle-label">Automatic background backup</div>
@@ -67,11 +81,5 @@
     </div>
   </div>
 
-  <!-- Per-Account Sync Status -->
-  <div class="ec-card">
-    <h2>Sync Status per Account</h2>
-    <div id="sync-status-list">
-      <div class="ec-empty">Select accounts above to see sync details.</div>
-    </div>
-  </div>
+  </div><!-- /#normal-content -->
 </div>

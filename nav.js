@@ -22,9 +22,14 @@ export function renderNav (activePage) {
     return `<a href="${href}"${active}>${p.label}</a>`
   }).join('')
 
+  const logoSrc = 'static/logo.png'
+
   el.innerHTML = `
     <nav class="ec-nav">
-      <a class="ec-nav-brand" href="/apps/${freezrMeta.appName}/index">📬 Email Cabinet</a>
+      <a class="ec-nav-brand" href="/apps/${freezrMeta.appName}/index">
+        <img class="ec-nav-logo" src="${logoSrc}" alt="">
+        <span>Email Cabinet</span>
+      </a>
       ${links}
     </nav>`
 }

@@ -2,8 +2,8 @@
  * search.js — Entry point for the search page. Wires all UI events.
  */
 import { renderNav } from './nav.js'
-import { buildQuery, queryMessages, deleteLocalMessage, trashOnServer, loadAccounts, PAGE_SIZE } from './searchData.js'
-import { renderMessageRow, updateActionBar, syncSelectAll } from './searchUi.js'
+import { buildQuery, queryMessages, deleteLocalMessage, trashOnServer, markProviderDeleted, loadAccounts, PAGE_SIZE } from './searchData.js'
+import { renderMessageRow, updateActionBar, syncSelectAll, markRowDeleted } from './searchUi.js'
 
 renderNav('search')
 
@@ -216,13 +216,9 @@ btnTrashServer.addEventListener('click', async () => {
     try {
       await trashOnServer(accId, msgId)
       done++
-      // Update local record to reflect provider_deleted so icon shows on refresh
-      if (row) {
-        const del = row.querySelector('.msg-subject')
-        if (del && !del.innerHTML.includes('🗑')) {
-          del.insertAdjacentHTML('beforeend', ' <span title="Deleted on mail server" style="color:#9ca3af;">🗑</span>')
-        }
-      }
+      // Persist provider_deleted so the distinction survives a refresh, and reflect it now.
+      try { await markProviderDeleted(cb.dataset.id) } catch (e) { console.warn('Could not flag local record deleted', e) }
+      markRowDeleted(row)
     } catch (err) {
       if (freezr.connections.mail.handleTokenExpired(err)) return
       console.warn('Trash failed', msgId, err)

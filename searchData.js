@@ -80,3 +80,8 @@ export async function trashOnServer (accountId, messageId) {
     messageId
   })
 }
+
+/** Mark the local archive record as deleted-on-server so the distinction survives a refresh. */
+export async function markProviderDeleted (id) {
+  return await freezr.updateFields('messages', id, { provider_deleted: true })
+}

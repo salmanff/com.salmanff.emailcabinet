@@ -57,7 +57,7 @@ async function refresh () {
 
   els.statusLine.innerHTML = bits.join(' · ')
   els.toggleHint.textContent = enabled
-    ? 'The job runs on its schedule (one batch of older mail per run, then a daily new-mail check once complete).'
+    ? 'Runs hourly while backing up older mail, then about once a day to catch new mail once the archive is complete.'
     : 'Turn on to back up in the background. While off, scheduled runs do nothing — your manual “Run Backup Now” still works.'
 }
 

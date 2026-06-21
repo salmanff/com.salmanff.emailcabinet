@@ -2,12 +2,12 @@ import { renderNav } from './nav.js'
 import { runBackupForAccount } from './sync.js'
 import { loadPrefs, listSyncStatus, setAccountEnabled, countMessages, countAttachments } from './syncData.js'
 import { initJobControl } from './jobControl.js'
+import { evaluateOnboarding, renderOnboarding, renderGettingStarted } from './onboarding.js'
 
 renderNav('index')
 
 // ── DOM refs ─────────────────────────────────────────────────────────────────
 const accountsList      = document.getElementById('accounts-list')
-const syncStatusList    = document.getElementById('sync-status-list')
 const btnRunBackup      = document.getElementById('btn-run-backup')
 const backupStatusTxt   = document.getElementById('backup-status-text')
 const permNotice        = document.getElementById('perm-notice')
@@ -28,6 +28,21 @@ init()
 
 async function init () {
   prefs = await loadPrefs()
+
+  // First-run gate: if the user isn't set up and has nothing archived, replace
+  // the status cards with the intro + setup checklist and stop here.
+  const ob = await evaluateOnboarding()
+  if (ob.showIntro) {
+    document.getElementById('normal-content').style.display = 'none'
+    renderOnboarding(document.getElementById('onboarding-view'), ob)
+    return
+  }
+
+  // Set up but archive still empty → show the normal page with a guidance banner.
+  if (!ob.hasArchive) {
+    renderGettingStarted(document.getElementById('getting-started'), ob)
+  }
+
   // Let the background-backup control (run-now) refresh the accounts + stats after a cycle.
   window.refreshStatusPage = () => Promise.all([loadAccounts(), loadArchiveStats()])
   await Promise.all([loadAccounts(), loadArchiveStats(), initJobControl()])
@@ -53,8 +68,7 @@ async function loadAccounts () {
     syncMap = {}
     syncRecords.forEach(s => { syncMap[s.account_id] = s })
 
-    accountsList.innerHTML = accounts.map(renderAccountRow).join('')
-    syncStatusList.innerHTML = accounts.map(renderSyncStatus).join('')
+    accountsList.innerHTML = accounts.map(renderAccountCard).join('')
 
     statAccounts.textContent = accounts.length
     updateBackupButton()
@@ -72,58 +86,54 @@ async function loadAccounts () {
   }
 }
 
-function renderAccountRow (acc) {
+/**
+ * One merged card per account: identity + backup toggle on top, and the full
+ * per-account sync status (progress, counts, oldest/last-synced, errors) below.
+ */
+function renderAccountCard (acc) {
   const sync = syncMap[acc.connectionName] || {}
-  const lastSync = sync.last_synced_at
-    ? `Last synced: ${new Date(sync.last_synced_at).toLocaleString()}`
-    : 'Never synced'
   const status = sync.complete ? 'complete' : (sync.status || 'idle')
   const statusBadge = `<span class="badge badge-${badgeClass(status)}">${status}</span>`
-
-  return `
-    <div class="account-row" data-account="${acc.connectionName}">
-      <div class="account-info">
-        <div class="account-email">${acc.account_email || acc.connectionName}</div>
-        <div class="account-meta">${acc.provider || 'unknown'} · ${lastSync} ${statusBadge}</div>
-      </div>
-      <label class="account-toggle">
-        <input type="checkbox" class="acc-toggle"
-               data-account="${acc.connectionName}"
-               ${sync.enabled ? 'checked' : ''}>
-        Back up
-      </label>
-    </div>`
-}
-
-function renderSyncStatus (acc) {
-  const sync = syncMap[acc.connectionName] || {}
   const progressNote = sync.complete
     ? '<span class="badge badge-ok">Archive complete</span>'
     : (sync.page_token ? '<span class="badge badge-warn">More to archive</span>' : '')
 
-  const lastSynced = sync.last_synced_at
-    ? `Last synced: <strong>${new Date(sync.last_synced_at).toLocaleString()}</strong>`
-    : 'Never synced'
+  const fmt = (ms) => new Date(Number(ms)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const lastSynced = sync.last_synced_at ? fmt(sync.last_synced_at) : 'Never'
+  const oldest = sync.oldest_archived_at ? fmt(sync.oldest_archived_at) : '—'
 
-  const fmtFull = (ms) => new Date(Number(ms)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
-  const oldestNote = sync.oldest_archived_at
-    ? (sync.complete
-        ? `Oldest backed up: <strong>${fmtFull(sync.oldest_archived_at)}</strong> <span style="color:#065f46;">✓ all backed up</span>`
-        : `Oldest backed up so far: <strong>${fmtFull(sync.oldest_archived_at)}</strong>`)
-    : ''
+  const metric = (label, value, muted) =>
+    `<div class="sync-metric">${label}
+       <span class="sync-metric-value${muted ? ' muted' : ''}">${value}</span>
+     </div>`
 
   return `
-    <div style="padding:10px 0; border-bottom:1px solid #f3f4f6;">
-      <strong style="font-size:0.88rem;">${acc.account_email || acc.connectionName}</strong> ${progressNote}
-      <div style="font-size:0.78rem;color:#6b7280;margin-top:4px;">
-        ${lastSynced}
-        ${oldestNote ? ` · ${oldestNote}` : ''}
+    <div class="account-card" data-account="${acc.connectionName}">
+      <div class="account-card-head">
+        <div class="account-info">
+          <div class="account-email">${acc.account_email || acc.connectionName}</div>
+          <div class="account-meta">
+            <span>${acc.provider || 'unknown'}</span>
+            ${statusBadge}
+            ${progressNote}
+          </div>
+        </div>
+        <label class="account-toggle">
+          <input type="checkbox" class="acc-toggle"
+                 data-account="${acc.connectionName}"
+                 ${sync.enabled ? 'checked' : ''}>
+          Back up
+        </label>
       </div>
-      <div style="font-size:0.78rem;color:#6b7280;margin-top:2px;">
-        Messages archived: <strong>${sync.messages_archived || 0}</strong> ·
-        Attachments: <strong>${sync.attachments_archived || 0}</strong>
-        ${sync.last_error ? `<br><span style="color:#991b1b;">Last error: ${sync.last_error}</span>` : ''}
+
+      <div class="account-sync-grid">
+        ${metric('Messages archived', sync.messages_archived || 0)}
+        ${metric('Attachments', sync.attachments_archived || 0)}
+        ${metric('Last synced', lastSynced, !sync.last_synced_at)}
+        ${metric(sync.complete ? 'Oldest backed up ✓' : 'Oldest so far', oldest, !sync.oldest_archived_at)}
       </div>
+
+      ${sync.last_error ? `<div class="account-sync-error">Last error: ${sync.last_error}</div>` : ''}
     </div>`
 }
 

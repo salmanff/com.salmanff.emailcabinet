@@ -29,7 +29,8 @@
   "files": [
     { "path": "app.css",    "Description": "Shared stylesheet for all three pages." },
     { "path": "nav.js",     "Description": "Renders the shared top nav bar and highlights the active page." },
-    { "path": "index.js",   "Description": "Status page entry point: loads accounts, sync status, archive stats." },
+    { "path": "index.js",   "Description": "Status page entry point: runs the first-run onboarding gate, then loads accounts, sync status, archive stats." },
+    { "path": "onboarding.js", "Description": "First-run logic: checks mail permission/connected mailboxes/archive, renders the intro + setup checklist (deep-links to App Settings & connections) or the getting-started banner." },
     { "path": "prefs.js",   "Description": "Preferences page entry point: reads and saves the prefs record." },
     { "path": "search.js",  "Description": "Search page entry point: wires all search/filter/select/bulk-action events." },
     { "path": "searchData.js", "Description": "Query building and freezr DB/mail calls for the search page (delete, trash, query)." },
@@ -43,9 +44,9 @@
   "jobs": [
     {
       "name": "backup",
-      "schedule": "minutely",
+      "schedule": "hourly",
       "maxRuntime": "300s",
-      "description": "Backs up enabled accounts bit by bit: one batch of older mail per run while backfilling (plus a new-mail check), then just a throttled new-mail check once the archive is complete. Respects the auto_backup_enabled off switch in prefs."
+      "description": "Backs up enabled accounts bit by bit. Runs hourly: while still backfilling it archives one batch of older mail per run (plus a new-mail check); once an account's archive is complete it only checks for new mail, throttled to ~once a day. So a single hourly schedule is effectively 'hourly while backing up, daily for new items'. Respects the auto_backup_enabled off switch in prefs."
     }
   ],
   "permissions": [
