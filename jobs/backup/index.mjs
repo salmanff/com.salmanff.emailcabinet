@@ -145,12 +145,14 @@ async function runBackfillBatch (freezr, account, { batchSize, strip }) {
 
   let archived = 0
   let attCount = 0
+  let newestArchivedAt = 0  // max received_at of messages actually archived this batch
   for (const meta of messages) {
     if (existing.has(meta.id)) continue
     try {
       const r = await archiveOne(freezr, accId, provider, meta, strip)
       archived++
       attCount += r.attachmentCount
+      if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
     } catch (err) {
       if (isTokenExpired(err)) { await markReauth(freezr, accId); return { reauth: true, archived, attCount } }
       // Skip a single bad message rather than failing the whole batch. Genuine failures
@@ -176,7 +178,10 @@ async function runBackfillBatch (freezr, account, { batchSize, strip }) {
     status: complete ? 'idle' : 'paused',
     messages_archived: (Number(sync.messages_archived) || 0) + archived,
     attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
+    // Wall-clock of this run — kept distinct from newest_archived_at (received date of
+    // the most recent email held) so a no-op run can't look like fresh content.
     last_synced_at: Date.now(),
+    newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
     last_error: '',
     oldest_archived_at: newOldest < Infinity ? newOldest : (sync.oldest_archived_at || 0)
   })
@@ -188,7 +193,15 @@ async function runBackfillBatch (freezr, account, { batchSize, strip }) {
 /**
  * Archive only NEW messages via getNewer(). NEVER touches `complete` / `page_token` /
  * `status` — safe to call both during backfill (catch fresh arrivals) and in the
- * steady state. Re-seeds the cursor if the provider's delta window has elapsed.
+ * steady state.
+ *
+ *  - DRAIN: getNewer() returns at most a page of changes per call; we loop on its
+ *    nextToken until a call comes back empty, so a large backlog is caught up in one run.
+ *  - EXPIRED → CATCH-UP: when the delta window has elapsed we do NOT re-seed from "now"
+ *    (which silently drops everything that arrived during the gap). For a COMPLETE
+ *    account we page listMessages newest-first and archive whatever is missing, then
+ *    re-seed. For an account still backfilling, the backward walk will reach that mail
+ *    anyway, so re-seeding from now is safe.
  */
 async function pollNewMail (freezr, account, { strip }) {
   const accId = account.connectionName
@@ -202,48 +215,117 @@ async function pollNewMail (freezr, account, { strip }) {
       return { archived: 0, attCount: 0, seeded: true }
     }
 
-    const res = await freezr.connections.mail.getNewer({ connectionName: accId, lastToken: sync.sync_token })
-
-    if (res.expired) {
-      // Window elapsed — re-seed from "now". No OLDER mail is lost (backfill covers it);
-      // newer mail flows in on subsequent runs.
-      const seed = await freezr.connections.mail.getNewer({ connectionName: accId })
-      await upsertSyncStatus(freezr, accId, { sync_token: seed.nextToken || '' })
-      return { archived: 0, attCount: 0, expired: true }
-    }
-
-    const added = (res.changes || [])
-      .filter(c => c.type === 'messageAdded' && c.message)
-      .map(c => c.message)
-
-    const existing = await findExistingMessageIds(freezr, added.map(m => m.id))
-
     let archived = 0
     let attCount = 0
-    for (const meta of added) {
-      if (existing.has(meta.id)) continue
-      try {
-        const r = await archiveOne(freezr, accId, provider, meta, strip)
-        archived++
-        attCount += r.attachmentCount
-      } catch (err) {
-        if (isTokenExpired(err)) { await markReauth(freezr, accId); return { reauth: true, archived, attCount } }
-        console.warn('archive (new) failed for', meta.id, err && err.message)
+    let newestArchivedAt = 0
+    let seen = 0
+    let expired = false
+    let token = sync.sync_token
+
+    const MAX_DRAIN_PAGES = 50  // safety backstop
+    for (let page = 0; page < MAX_DRAIN_PAGES; page++) {
+      const res = await freezr.connections.mail.getNewer({ connectionName: accId, lastToken: token })
+      if (res.expired) { expired = true; break }
+
+      const added = (res.changes || [])
+        .filter(c => c.type === 'messageAdded' && c.message)
+        .map(c => c.message)
+      seen += added.length
+
+      const existing = await findExistingMessageIds(freezr, added.map(m => m.id))
+      for (const meta of added) {
+        if (existing.has(meta.id)) continue
+        try {
+          const r = await archiveOne(freezr, accId, provider, meta, strip)
+          archived++
+          attCount += r.attachmentCount
+          if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
+        } catch (err) {
+          if (isTokenExpired(err)) { await markReauth(freezr, accId); return { reauth: true, archived, attCount } }
+          console.warn('archive (new) failed for', meta.id, err && err.message)
+        }
       }
+
+      token = res.nextToken || token
+      if (!res.changes || res.changes.length === 0) break
+    }
+
+    if (expired) {
+      // Only a COMPLETE account can trust "first fully-archived page = caught up".
+      // While still backfilling, the backward walk recovers the gap, so just re-seed.
+      if (truthy(sync.complete)) {
+        const caught = await catchUpNewMail(freezr, accId, provider, strip)
+        if (caught.reauth) { await markReauth(freezr, accId); return { reauth: true, archived, attCount } }
+        archived += caught.archived
+        attCount += caught.attCount
+        if (caught.newestArchivedAt > newestArchivedAt) newestArchivedAt = caught.newestArchivedAt
+      }
+      const seed = await freezr.connections.mail.getNewer({ connectionName: accId })
+      token = seed.nextToken || ''
     }
 
     await upsertSyncStatus(freezr, accId, {
-      sync_token: res.nextToken || sync.sync_token || '',
+      sync_token: token || sync.sync_token || '',
       messages_archived: (Number(sync.messages_archived) || 0) + archived,
       attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
       last_synced_at: Date.now(),
+      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
       last_error: ''
     })
-    return { archived, attCount, batchSeen: added.length }
+    return { archived, attCount, batchSeen: seen, expired }
   } catch (err) {
     if (isTokenExpired(err)) { await markReauth(freezr, accId); return { reauth: true } }
     throw err
   }
+}
+
+/**
+ * Gap-recovery scan (headless) for a COMPLETE account whose incremental cursor expired.
+ * Pages listMessages newest-first, archives anything missing, and stops at the first
+ * fully-archived page. Mirrors catchUpNewMail in sync.js.
+ * @returns {object} { archived, attCount, newestArchivedAt } or { reauth:true }
+ */
+async function catchUpNewMail (freezr, accId, provider, strip) {
+  const MAX_PAGES = 20
+  const PAGE = 50
+  let pageToken
+  let archived = 0
+  let attCount = 0
+  let newestArchivedAt = 0
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    let listRes
+    try {
+      listRes = await freezr.connections.mail.listMessages({ connectionName: accId, limit: PAGE, pageToken })
+    } catch (err) {
+      if (isTokenExpired(err)) return { reauth: true }
+      throw err
+    }
+    const messages = listRes.messages || []
+    if (!messages.length) break
+
+    const existing = await findExistingMessageIds(freezr, messages.map(m => m.id))
+    let newThisPage = 0
+    for (const meta of messages) {
+      if (existing.has(meta.id)) continue
+      newThisPage++
+      try {
+        const r = await archiveOne(freezr, accId, provider, meta, strip)
+        archived++
+        attCount += r.attachmentCount
+        if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
+      } catch (err) {
+        if (isTokenExpired(err)) return { reauth: true }
+        console.warn('📥[backup] catch-up archive failed for', meta.id, '|', err && err.message)
+      }
+    }
+
+    if (newThisPage === 0) break
+    pageToken = listRes.nextPageToken
+    if (!pageToken) break
+  }
+
+  return { archived, attCount, newestArchivedAt }
 }
 
 // ───────────────────────────── archive one message ─────────────────────────────
@@ -283,15 +365,16 @@ async function archiveOne (freezr, accId, provider, meta, strip) {
           message_id: meta.id,
           account_id: accId,
           filename: att.filename || '',
+          content_id: att.contentId || '',
           title: '',
           description: ''
         }
       })
       const filePath = up._id || up.fileId || up.path
-      strippedRefs.push({ file_ref: filePath, filename: att.filename, mime_type: att.mimeType })
+      strippedRefs.push({ file_ref: filePath, filename: att.filename, mime_type: att.mimeType, size: att.sizeBytes || (blob && blob.size) || 0, cid: att.contentId || '' })
     } else {
       const b64 = Buffer.from(await blob.arrayBuffer()).toString('base64')
-      inlineAttachments.push({ filename: att.filename, mimeType: att.mimeType, base64: b64 })
+      inlineAttachments.push({ filename: att.filename, mimeType: att.mimeType, base64: b64, cid: att.contentId || '' })
     }
   }
 
@@ -323,11 +406,19 @@ async function archiveOne (freezr, accId, provider, meta, strip) {
     ...all
   ])]
 
-  await writeMessageRecord(freezr, toMessageRecord(accId, provider, meta, full, emlPath, attManifest.length > 0, {
+  // "Has attachments" means REAL attachments only. We discount just the small inline
+  // signature images (cid-referenced in the body, image/*, < INLINE_IMAGE_MAX_BYTES). A large inline photo,
+  // a non-image, or anything not cid-referenced still counts — so genuine attachments
+  // (including Apple Mail / Outlook inline-disposition PDFs and photos) aren't dropped.
+  const referenced = referencedCids(full.bodyHtml)
+  const hasRealAttachments = attManifest.some(a =>
+    !isDecorativeInlineImage(a.contentId, a.mimeType, a.sizeBytes, referenced))
+
+  await writeMessageRecord(freezr, toMessageRecord(accId, provider, meta, full, emlPath, hasRealAttachments, {
     totalSize, searchWords, from, to, cc, bcc, all
   }))
 
-  return { attachmentCount: strip ? strippedRefs.length : 0 }
+  return { attachmentCount: strip ? strippedRefs.length : 0, receivedAt }
 }
 
 function collectAddresses (from, to, cc, bcc) {
@@ -453,6 +544,32 @@ function byteLength (str) {
   return new TextEncoder().encode(String(str)).length
 }
 
+// Content-IDs referenced from body HTML via a cid: link — the inline images that render
+// inside the message (mirror of eml.js referencedCids).
+function referencedCids (bodyHtml) {
+  const set = new Set()
+  if (!bodyHtml) return set
+  const re = /["'(]\s*cid:([^"')\s>]+)/gi
+  let m
+  while ((m = re.exec(bodyHtml))) {
+    let id = m[1]
+    try { id = decodeURIComponent(id) } catch (e) { /* keep raw */ }
+    id = id.replace(/^</, '').replace(/>$/, '').trim()
+    if (id) set.add(id)
+  }
+  return set
+}
+
+// A decorative inline signature image: cid-referenced in the body, image/*, and < INLINE_IMAGE_MAX_BYTES
+// (mirror of eml.js isDecorativeInlineImage). Larger / non-image / unreferenced = real.
+const INLINE_IMAGE_MAX_BYTES = 20 * 1024
+function isDecorativeInlineImage (cid, mimeType, sizeBytes, referencedCidSet) {
+  if (!cid || !referencedCidSet || !referencedCidSet.has(cid)) return false
+  if (!/^image\//i.test(String(mimeType || ''))) return false
+  const size = Number(sizeBytes) || 0
+  return size > 0 && size < INLINE_IMAGE_MAX_BYTES
+}
+
 function htmlToText (html) {
   if (!html) return ''
   return String(html)
@@ -513,7 +630,7 @@ function buildEml (full, meta, opts = {}) {
   headers.push('Message-ID: <' + (meta.id || '') + '>')
   headers.push('MIME-Version: 1.0')
   strippedRefs.forEach(a => {
-    headers.push('X-Freezr-Attachment: id="' + (a.file_ref || '') + '"; filename="' + (a.filename || '') + '"; mime="' + (a.mime_type || '') + '"')
+    headers.push('X-Freezr-Attachment: id="' + (a.file_ref || '') + '"; filename="' + (a.filename || '') + '"; mime="' + (a.mime_type || '') + '"' + (a.cid ? '; cid="' + a.cid + '"' : ''))
   })
 
   const part = bodyPart(bodyText, bodyHtml)
@@ -532,7 +649,8 @@ function buildEml (full, meta, opts = {}) {
       out.push('--' + mixed)
       out.push('Content-Type: ' + (a.mimeType || 'application/octet-stream') + '; name="' + (a.filename || '') + '"')
       out.push('Content-Transfer-Encoding: base64')
-      out.push('Content-Disposition: attachment; filename="' + (a.filename || '') + '"')
+      if (a.cid) out.push('Content-ID: <' + a.cid + '>')
+      out.push('Content-Disposition: ' + (a.cid ? 'inline' : 'attachment') + '; filename="' + (a.filename || '') + '"')
       out.push('')
       out.push(chunk76(a.base64 || ''))
     })

@@ -43,9 +43,22 @@ async function init () {
     renderGettingStarted(document.getElementById('getting-started'), ob)
   }
 
+  renderBatchNote()
+
   // Let the background-backup control (run-now) refresh the accounts + stats after a cycle.
   window.refreshStatusPage = () => Promise.all([loadAccounts(), loadArchiveStats()])
   await Promise.all([loadAccounts(), loadArchiveStats(), initJobControl()])
+}
+
+// Clarify under "Run Backup Now" how much is fetched per run and where to change it.
+function renderBatchNote () {
+  const note = document.getElementById('batch-note')
+  if (!note) return
+  const batchSize = Number(prefs.batch_size) || 50
+  const prefsHref = `/apps/${freezrMeta.appName}/prefs`
+  note.innerHTML = `Each run backs up up to <strong>${batchSize}</strong> emails (oldest first) — ` +
+    `run it again to fetch the next batch. You can change the batch size in ` +
+    `<a href="${prefsHref}">Preferences</a>.`
 }
 
 // ── Load connected mail accounts ──────────────────────────────────────────────
@@ -101,9 +114,10 @@ function renderAccountCard (acc) {
   const fmt = (ms) => new Date(Number(ms)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const lastSynced = sync.last_synced_at ? fmt(sync.last_synced_at) : 'Never'
   const oldest = sync.oldest_archived_at ? fmt(sync.oldest_archived_at) : '—'
+  const newest = sync.newest_archived_at ? fmt(sync.newest_archived_at) : '—'
 
-  const metric = (label, value, muted) =>
-    `<div class="sync-metric">${label}
+  const metric = (label, value, muted, title) =>
+    `<div class="sync-metric"${title ? ` title="${title}"` : ''}>${label}
        <span class="sync-metric-value${muted ? ' muted' : ''}">${value}</span>
      </div>`
 
@@ -129,7 +143,8 @@ function renderAccountCard (acc) {
       <div class="account-sync-grid">
         ${metric('Messages archived', sync.messages_archived || 0)}
         ${metric('Attachments', sync.attachments_archived || 0)}
-        ${metric('Last synced', lastSynced, !sync.last_synced_at)}
+        ${metric('Last synced', lastSynced, !sync.last_synced_at, 'When this account was last checked against the mail server (wall-clock time)')}
+        ${metric('Newest email backed up', newest, !sync.newest_archived_at, 'Received date of the most recent email actually in your archive — if this lags behind “Last synced”, there is a gap')}
         ${metric(sync.complete ? 'Oldest backed up ✓' : 'Oldest so far', oldest, !sync.oldest_archived_at)}
       </div>
 

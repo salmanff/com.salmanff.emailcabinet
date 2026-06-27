@@ -312,9 +312,225 @@ input:focus, select:focus, textarea:focus {
 .msg-row:hover { background: #f9fafb; }
 
 .msg-subject  { font-weight: 600; font-size: 0.9rem; color: #111827; }
-.msg-meta     { font-size: 0.78rem; color: #6b7280; }
+.msg-meta     { font-size: 0.78rem; color: #6b7280; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.msg-correspondent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.msg-dir      { color: #9ca3af; font-weight: 600; }
+.msg-account  { flex: none; color: #9ca3af; white-space: nowrap; }
 .msg-snippet  { font-size: 0.82rem; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg-tags     { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ── Expired-auth notice banner ──────────────────────────── */
+.ec-auth-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.ec-auth-notice span { flex: 1; min-width: 220px; }
+.ec-auth-notice a { flex: none; }
+
+/* ── Collapsible section summaries (Search / Filter results) ── */
+.ec-summary {
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #374151;
+  user-select: none;
+  padding: 6px 0;
+  list-style: none;
+}
+.ec-summary::-webkit-details-marker { display: none; }
+.ec-summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 8px;
+  color: #9ca3af;
+  transition: transform 0.15s ease;
+}
+details[open] > .ec-summary::before { transform: rotate(90deg); }
+
+/* ── Result-filter chips (client-side narrowing) ─────────── */
+.filter-chips { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 0; min-height: 26px; align-items: center; }
+.filter-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #374151;
+  cursor: pointer;
+  white-space: nowrap;
+  background: #f8fafc;
+  border: 1px solid #e2e6ef;
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+
+/* ── Mailbox / folder chips ──────────────────────────────── */
+.msg-folder-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #e0e7ff;
+  white-space: nowrap;
+}
+.ec-folder-list { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ── Message Detail Modal ─────────────────────────────────── */
+.ec-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;            /* below freezr's own button (z-index 10000) */
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  overflow-y: auto;
+}
+.ec-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.55);
+}
+.ec-modal-panel {
+  position: relative;
+  background: #fff;
+  border-radius: 12px;
+  width: 100%;
+  max-width: 760px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  padding: 22px 26px 0;
+}
+.ec-modal-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  margin: -6px -10px 0 0;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: #f3f4f6;
+  color: #6b7280;
+  font-size: 1rem;
+  cursor: pointer;
+  line-height: 1;
+}
+.ec-modal-close:hover { background: #e5e7eb; color: #374151; }
+
+.ec-modal-head {
+  border-bottom: 1px solid #f0f2f7;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+}
+.ec-modal-subject {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0 28px 12px 0;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.ec-modal-meta { display: flex; flex-direction: column; gap: 4px; }
+.ec-mrow {
+  display: flex;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: #374151;
+  line-height: 1.45;
+}
+.ec-mrow .ec-mlabel {
+  flex: none;
+  width: 58px;
+  color: #9ca3af;
+  font-weight: 600;
+}
+.ec-mrow span:last-child { word-break: break-word; min-width: 0; }
+
+/* Attachments */
+.ec-modal-attachments { margin-bottom: 16px; }
+.ec-att-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 8px;
+}
+.ec-att {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #e2e6ef;
+  border-radius: 8px;
+  background: #f8fafc;
+  margin-bottom: 8px;
+}
+.ec-att-icon { font-size: 1.1rem; flex: none; }
+.ec-att-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ec-att-size { font-size: 0.75rem; color: #9ca3af; flex: none; }
+.ec-att .btn { flex: none; text-decoration: none; }
+.ec-att-empty { font-size: 0.82rem; color: #9ca3af; padding: 4px 0; }
+
+/* Body */
+.ec-modal-body {
+  position: relative;
+  min-height: 80px;
+  padding: 4px 0 20px;
+  font-size: 0.9rem;
+  color: #1f2937;
+  word-break: break-word;
+}
+.ec-modal-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: system-ui, sans-serif;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: #1f2937;
+}
+.ec-modal-muted { color: #9ca3af; font-size: 0.85rem; }
+
+.ec-modal-foot {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  border-top: 1px solid #f0f2f7;
+  padding: 14px 0;
+  margin-top: 4px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 560px) {
+  .ec-modal { padding: 16px 8px; }
+  .ec-modal-panel { padding: 18px 16px 0; max-height: calc(100vh - 32px); }
+  .ec-att { flex-wrap: wrap; }
+}
 
 /* ── First-run intro + setup checklist ───────────────────── */
 .ec-intro p {

@@ -10,7 +10,8 @@ import {
 } from './syncData.js'
 import {
   buildEml, safeName, safeFileName, monthFolder,
-  arrayBufferToBase64, byteLength, htmlToText, extractSearchWords
+  arrayBufferToBase64, byteLength, htmlToText, extractSearchWords,
+  referencedCids, isDecorativeInlineImage
 } from './eml.js'
 
 const mail = () => freezr.connections.mail
@@ -69,6 +70,7 @@ export async function runBackupForAccount (account, options = {}) {
     let archived = 0
     let attCount = 0
     let done = 0
+    let newestArchivedAt = 0  // max received_at of messages actually archived this batch
 
     for (const meta of messages) {
       done++
@@ -77,6 +79,7 @@ export async function runBackupForAccount (account, options = {}) {
           const r = await archiveOne(accId, provider, meta, stripAttachments)
           archived++
           attCount += r.attachmentCount
+          if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
         } catch (err) {
           if (mail().handleTokenExpired(err)) return { aborted: true }
           console.warn('Failed to archive message', meta.id, err)
@@ -102,7 +105,12 @@ export async function runBackupForAccount (account, options = {}) {
       status: complete ? 'idle' : 'paused',
       messages_archived: (Number(sync.messages_archived) || 0) + archived,
       attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
+      // last_synced_at is the WALL-CLOCK time of this run (when we last checked the
+      // server) — deliberately distinct from newest_archived_at (the received date of
+      // the most recent email we actually hold), so a run that finds nothing new can't
+      // masquerade as fresh content. The Status page shows both side by side.
       last_synced_at: Date.now(),
+      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
       last_error: '',
       oldest_archived_at: newOldest < Infinity ? newOldest : (sync.oldest_archived_at || 0)
     })
@@ -119,11 +127,21 @@ export async function runBackupForAccount (account, options = {}) {
  * Incremental pass for an already-complete account: archive only NEW messages.
  * Uses getNewer() with the stored sync_token cursor. Never walks the whole mailbox
  * and never clears `complete`, so a finished backup stays finished.
+ *
+ * Two robustness fixes over the naive version:
+ *  - DRAIN: getNewer() returns at most a page of changes per call. We loop on its
+ *    nextToken until a call comes back empty, so a large backlog is caught up in a
+ *    single run instead of one page per run.
+ *  - EXPIRED → CATCH-UP: when the provider's delta window has elapsed, we do NOT just
+ *    re-seed from "now" (that silently drops every message that arrived during the
+ *    gap). Instead we page listMessages newest-first and archive anything missing,
+ *    stopping at the first fully-archived page — then re-seed the cursor.
  */
 async function runIncrementalForAccount (accId, provider, sync, { stripAttachments, onProgress }) {
   try {
-    // First time going incremental (or after an expired window): seed the cursor.
-    // getNewer() with no lastToken returns changes:[] plus a fresh nextToken to start from.
+    // First time going incremental: seed the cursor. getNewer() with no lastToken
+    // returns changes:[] plus a fresh nextToken to start from. No gap to recover here
+    // (we just finished the backward walk), so nothing is archived.
     if (!sync.sync_token) {
       const seed = await mail().getNewer({ connectionName: accId })
       await upsertSyncStatus(accId, {
@@ -136,65 +154,131 @@ async function runIncrementalForAccount (accId, provider, sync, { stripAttachmen
       return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true }
     }
 
-    const res = await mail().getNewer({ connectionName: accId, lastToken: sync.sync_token })
-
-    // Provider's delta window elapsed (Gmail ~7 days). Re-seed from "now" — there are no
-    // OLDER messages to recover, and newer ones flow in on subsequent runs.
-    if (res.expired) {
-      const seed = await mail().getNewer({ connectionName: accId })
-      await upsertSyncStatus(accId, {
-        sync_token: seed.nextToken || '',
-        complete: true,
-        status: 'idle',
-        last_synced_at: Date.now(),
-        last_error: 'Incremental sync window expired; cursor reset.'
-      })
-      return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true, expired: true }
-    }
-
-    const changes = res.changes || []
-    const added = changes
-      .filter(c => c.type === 'messageAdded' && c.message)
-      .map(c => c.message)
-
-    const existing = await findExistingMessageIds(added.map(m => m.id))
-
     let archived = 0
     let attCount = 0
-    let done = 0
-    onProgress({ phase: 'listed', total: added.length, done: 0 })
+    let newestArchivedAt = 0
+    let seen = 0
+    let expired = false
+    let token = sync.sync_token
 
-    for (const meta of added) {
-      done++
-      if (!existing.has(meta.id)) {
-        try {
-          const r = await archiveOne(accId, provider, meta, stripAttachments)
-          archived++
-          attCount += r.attachmentCount
-        } catch (err) {
-          if (mail().handleTokenExpired(err)) return { aborted: true }
-          console.warn('Failed to archive message', meta.id, err)
+    // DRAIN loop — keep pulling pages of changes until one comes back empty.
+    const MAX_DRAIN_PAGES = 50  // safety backstop (≈ MAX_DRAIN_PAGES × page size messages)
+    for (let page = 0; page < MAX_DRAIN_PAGES; page++) {
+      const res = await mail().getNewer({ connectionName: accId, lastToken: token })
+
+      if (res.expired) { expired = true; break }
+
+      const added = (res.changes || [])
+        .filter(c => c.type === 'messageAdded' && c.message)
+        .map(c => c.message)
+      seen += added.length
+
+      const existing = await findExistingMessageIds(added.map(m => m.id))
+      onProgress({ phase: 'archiving', total: added.length, done: 0 })
+      let done = 0
+      for (const meta of added) {
+        done++
+        if (!existing.has(meta.id)) {
+          try {
+            const r = await archiveOne(accId, provider, meta, stripAttachments)
+            archived++
+            attCount += r.attachmentCount
+            if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
+          } catch (err) {
+            if (mail().handleTokenExpired(err)) return { aborted: true }
+            console.warn('Failed to archive message', meta.id, err)
+          }
         }
+        onProgress({ phase: 'archiving', total: added.length, done })
       }
-      onProgress({ phase: 'archiving', total: added.length, done })
+
+      token = res.nextToken || token
+      // Caught up: the provider returned no further changes for this cursor.
+      if (!res.changes || res.changes.length === 0) break
+    }
+
+    // Window elapsed — recover the gap by scanning recent mail, then re-seed the cursor.
+    if (expired) {
+      const caught = await catchUpNewMail(accId, provider, { stripAttachments, onProgress })
+      if (caught.aborted) return { aborted: true }
+      archived += caught.archived
+      attCount += caught.attCount
+      if (caught.newestArchivedAt > newestArchivedAt) newestArchivedAt = caught.newestArchivedAt
+      const seed = await mail().getNewer({ connectionName: accId })
+      token = seed.nextToken || ''
     }
 
     await upsertSyncStatus(accId, {
-      sync_token: res.nextToken || sync.sync_token || '',
+      sync_token: token || sync.sync_token || '',
       complete: true,
       status: 'idle',
       messages_archived: (Number(sync.messages_archived) || 0) + archived,
       attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
       last_synced_at: Date.now(),
+      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
+      // Recovery (if the window had expired) is silent — newest_archived_at advancing is
+      // the visible signal. Don't leave an "error" behind for a run that succeeded.
       last_error: ''
     })
 
-    return { archived, attCount, complete: true, batchSeen: added.length, incremental: true }
+    return { archived, attCount, complete: true, batchSeen: seen, incremental: true, expired }
   } catch (err) {
     if (mail().handleTokenExpired(err)) return { aborted: true }
     await upsertSyncStatus(accId, { status: 'error', last_error: err.message })
     throw err
   }
+}
+
+/**
+ * Gap-recovery scan for an already-complete account whose incremental cursor expired.
+ * Pages listMessages newest-first and archives anything not already in the archive,
+ * stopping as soon as an entire page is already archived (we've reached known mail) or
+ * a safety cap is hit. Because the account is complete, every OLDER message is already
+ * held, so a fully-archived page means there is nothing newer left to fetch.
+ * @returns {object} { archived, attCount, newestArchivedAt } or { aborted:true }
+ */
+async function catchUpNewMail (accId, provider, { stripAttachments, onProgress }) {
+  const MAX_PAGES = 20
+  const PAGE = 50
+  let pageToken
+  let archived = 0
+  let attCount = 0
+  let newestArchivedAt = 0
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const listRes = await mail().listMessages({ connectionName: accId, limit: PAGE, pageToken })
+    const messages = listRes.messages || []
+    if (!messages.length) break
+
+    const existing = await findExistingMessageIds(messages.map(m => m.id))
+    let newThisPage = 0
+    let done = 0
+    onProgress({ phase: 'archiving', total: messages.length, done: 0 })
+    for (const meta of messages) {
+      done++
+      if (!existing.has(meta.id)) {
+        newThisPage++
+        try {
+          const r = await archiveOne(accId, provider, meta, stripAttachments)
+          archived++
+          attCount += r.attachmentCount
+          if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
+        } catch (err) {
+          if (mail().handleTokenExpired(err)) return { aborted: true }
+          console.warn('Failed to archive message (catch-up)', meta.id, err)
+        }
+      }
+      onProgress({ phase: 'archiving', total: messages.length, done })
+    }
+
+    // A page with no new messages = we've reached already-known mail. Everything
+    // beyond is older and (since the account is complete) already archived.
+    if (newThisPage === 0) break
+    pageToken = listRes.nextPageToken
+    if (!pageToken) break
+  }
+
+  return { archived, attCount, newestArchivedAt }
 }
 
 /** Fetch, store, and index a single message. */
@@ -236,17 +320,19 @@ async function archiveOne (accId, provider, meta, stripAttachments) {
           message_id: meta.id,
           account_id: accId,
           filename: att.filename || '',
+          content_id: att.contentId || '',
           title: '',
           description: ''
         }
       })
       const filePath = up._id || up.fileId || up.path
-      strippedRefs.push({ file_ref: filePath, filename: att.filename, mime_type: att.mimeType })
+      strippedRefs.push({ file_ref: filePath, filename: att.filename, mime_type: att.mimeType, size: att.sizeBytes || buf?.byteLength || 0, cid: att.contentId || '' })
     } else {
       inlineAttachments.push({
         filename: att.filename,
         mimeType: att.mimeType,
-        base64: arrayBufferToBase64(buf)
+        base64: arrayBufferToBase64(buf),
+        cid: att.contentId || ''
       })
     }
   }
@@ -282,13 +368,21 @@ async function archiveOne (accId, provider, meta, stripAttachments) {
     ...all
   ])]
 
+  // "Has attachments" means REAL attachments only. We discount just the small inline
+  // signature images (cid-referenced in the body, image/*, < INLINE_IMAGE_MAX_BYTES). A large inline photo,
+  // a non-image, or anything not cid-referenced still counts — so genuine attachments
+  // (including Apple Mail / Outlook inline-disposition PDFs and photos) aren't dropped.
+  const referenced = referencedCids(full.bodyHtml)
+  const hasRealAttachments = attManifest.some(a =>
+    !isDecorativeInlineImage(a.contentId, a.mimeType, a.sizeBytes, referenced))
+
   await writeMessageRecord(
-    toMessageRecord(accId, provider, meta, full, emlPath, attManifest.length > 0, {
+    toMessageRecord(accId, provider, meta, full, emlPath, hasRealAttachments, {
       totalSize, searchWords, from, to, cc, bcc, all
     })
   )
 
-  return { attachmentCount: stripAttachments ? strippedRefs.length : 0 }
+  return { attachmentCount: stripAttachments ? strippedRefs.length : 0, receivedAt }
 }
 
 /** Dedupe + lowercase all addresses across from/to/cc/bcc. */

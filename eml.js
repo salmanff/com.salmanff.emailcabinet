@@ -64,6 +64,56 @@ export function extractSearchWords (parts = [], opts = {}) {
   return [...set]
 }
 
+/**
+ * Largest a cid-referenced inline image can be and still be treated as a decorative
+ * signature/logo (and therefore NOT counted as a real attachment). Tunable.
+ */
+export const INLINE_IMAGE_MAX_BYTES = 20 * 1024
+
+/**
+ * Decide whether an attachment is a decorative inline signature image — the small logos
+ * and icons people put in signatures that otherwise make every email look like it has an
+ * attachment. ALL three must hold:
+ *   1. its Content-ID is referenced by a cid: link in the body (renders inside the message),
+ *   2. it is an image, and
+ *   3. it is small (< INLINE_IMAGE_MAX_BYTES).
+ * A large inline image (a real photo placed in-body), a non-image, or anything not
+ * cid-referenced is a REAL attachment. Size 0/unknown is treated as real (conservative).
+ * @param {string} cid          Content-ID (no angle brackets).
+ * @param {string} mimeType
+ * @param {number} sizeBytes
+ * @param {Set<string>} referencedCidSet  Output of referencedCids(bodyHtml).
+ */
+export function isDecorativeInlineImage (cid, mimeType, sizeBytes, referencedCidSet) {
+  if (!cid || !referencedCidSet || !referencedCidSet.has(cid)) return false
+  if (!/^image\//i.test(String(mimeType || ''))) return false
+  const size = Number(sizeBytes) || 0
+  return size > 0 && size < INLINE_IMAGE_MAX_BYTES
+}
+
+/**
+ * Collect the set of Content-IDs that are actually referenced from body HTML via a
+ * cid: link (img src, href, or CSS url()). These are the inline images that render
+ * INSIDE the message — as opposed to genuine attachments (which may still carry a
+ * Content-ID / inline disposition but are never cid-referenced in the body).
+ * @returns {Set<string>} referenced Content-IDs, angle brackets stripped.
+ */
+export function referencedCids (bodyHtml) {
+  const set = new Set()
+  if (!bodyHtml) return set
+  // Match cid: only when it sits in an attribute/url value (preceded by a quote or paren),
+  // to avoid treating stray "cid:" text as a reference and over-excluding real attachments.
+  const re = /["'(]\s*cid:([^"')\s>]+)/gi
+  let m
+  while ((m = re.exec(bodyHtml))) {
+    let id = m[1]
+    try { id = decodeURIComponent(id) } catch (e) { /* keep raw */ }
+    id = id.replace(/^</, '').replace(/>$/, '').trim()
+    if (id) set.add(id)
+  }
+  return set
+}
+
 /** Convert an ArrayBuffer to a base64 string (chunked to avoid call-stack limits). */
 export function arrayBufferToBase64 (buf) {
   const bytes = new Uint8Array(buf)
@@ -117,11 +167,15 @@ export function buildEml (full, meta, opts = {}) {
   headers.push('Message-ID: <' + (meta.id || '') + '>')
   headers.push('MIME-Version: 1.0')
   // For stripped attachments, record a recoverable pointer back to the stored file.
+  // `cid` (Content-ID, no angle brackets) lets the viewer re-link inline images
+  // referenced by `<img src="cid:...">` to the stored attachment bytes.
   strippedRefs.forEach(a => {
     headers.push(
       'X-Freezr-Attachment: id="' + (a.file_ref || '') +
       '"; filename="' + (a.filename || '') +
-      '"; mime="' + (a.mime_type || '') + '"'
+      '"; mime="' + (a.mime_type || '') + '"' +
+      (a.size ? '; size="' + a.size + '"' : '') +
+      (a.cid ? '; cid="' + a.cid + '"' : '')
     )
   })
 
@@ -141,7 +195,8 @@ export function buildEml (full, meta, opts = {}) {
       out.push('--' + mixed)
       out.push('Content-Type: ' + (a.mimeType || 'application/octet-stream') + '; name="' + (a.filename || '') + '"')
       out.push('Content-Transfer-Encoding: base64')
-      out.push('Content-Disposition: attachment; filename="' + (a.filename || '') + '"')
+      if (a.cid) out.push('Content-ID: <' + a.cid + '>')
+      out.push('Content-Disposition: ' + (a.cid ? 'inline' : 'attachment') + '; filename="' + (a.filename || '') + '"')
       out.push('')
       out.push(chunk76(a.base64 || ''))
     })

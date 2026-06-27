@@ -33,8 +33,10 @@
     { "path": "onboarding.js", "Description": "First-run logic: checks mail permission/connected mailboxes/archive, renders the intro + setup checklist (deep-links to App Settings & connections) or the getting-started banner." },
     { "path": "prefs.js",   "Description": "Preferences page entry point: reads and saves the prefs record." },
     { "path": "search.js",  "Description": "Search page entry point: wires all search/filter/select/bulk-action events." },
-    { "path": "searchData.js", "Description": "Query building and freezr DB/mail calls for the search page (delete, trash, query)." },
-    { "path": "searchUi.js",   "Description": "DOM rendering helpers for the search page (message rows, action bar, select-all state)." },
+    { "path": "searchData.js", "Description": "Query building and freezr DB/storage calls for the search page (delete, trash, query, archived .eml fetch, attachment fallback lookup)." },
+    { "path": "searchUi.js",   "Description": "DOM rendering helpers for the search page (message rows with From/To + mailbox-folder chips, action bar, select-all state)." },
+    { "path": "searchModal.js", "Description": "Message detail modal: renders headers, sanitized body (Shadow DOM), and attachment/.eml downloads from the local archive (never the mail server); opened from a result row." },
+    { "path": "emlParse.js",   "Description": "Tolerant MIME/EML parser: reads an archived .eml into bodyHtml/bodyText, X-Freezr-Attachment pointers, and embedded attachments." },
     { "path": "sync.js",     "Description": "Backup orchestration: pages a batch, archives messages + attachments into structured folders, advances the cursor." },
     { "path": "syncData.js", "Description": "All freezr DB access for the backup engine (prefs, sync_status, messages, attachment file lookups, dedup, stats)." },
     { "path": "eml.js",      "Description": "Pure helpers to build EML files, structured folder/file names, base64-encode attachments, and extract search words." },
@@ -100,7 +102,7 @@
         "folders":          { "type": "Array",   "description": "Array of folder/label strings." },
         "is_read":          { "type": "String",  "description": "Boolean – whether the message is read." },
         "is_starred":       { "type": "String",  "description": "Boolean – whether the message is starred/flagged." },
-        "has_attachments":  { "type": "String",  "description": "Boolean – whether the message has attachments." },
+        "has_attachments":  { "type": "String",  "description": "Boolean – whether the message has REAL attachments. Inline images (logos, signatures, tracking pixels — referenced by cid / Content-Disposition: inline) are excluded so they don't make every email look like it has an attachment." },
         "provider_deleted": { "type": "String",  "description": "Boolean – whether message was deleted on the provider." },
         "total_size":       { "type": "String",  "description": "Approx original email size in bytes (body text + html + all attachment bytes)." },
         "search_words":     { "type": "Array",   "description": "Deduped, lowercased words (length > 5) from subject + body, for quick exact-word search. Note: filtering/sorting on received_at or total_size requires a manual index on those fields in your storage backend." },
@@ -121,9 +123,10 @@
         "complete":              { "type": "String", "description": "Boolean – whether the full mailbox history has been archived." },
         "messages_archived":     { "type": "String", "description": "Count of messages successfully archived." },
         "attachments_archived":  { "type": "String", "description": "Count of attachments stored." },
-        "last_synced_at":        { "type": "String", "description": "Timestamp (ms) of the last successful sync run." },
+        "last_synced_at":        { "type": "String", "description": "Wall-clock timestamp (ms) of the last sync run — when the account was last checked, NOT how far the archive's content reaches." },
         "last_error":            { "type": "String", "description": "Last error message if status is 'error'." },
-        "oldest_archived_at":    { "type": "String", "description": "Timestamp (ms) of the oldest message receivedAt seen in any archived batch for this account." }
+        "oldest_archived_at":    { "type": "String", "description": "Timestamp (ms) of the oldest message receivedAt seen in any archived batch for this account." },
+        "newest_archived_at":    { "type": "String", "description": "Timestamp (ms) of the newest message receivedAt actually archived — the true content frontier; lags last_synced_at if a run found nothing new." }
       }
     },
     "prefs": {

@@ -1,53 +1,75 @@
 <div id="app">
   <div id="nav-placeholder"></div>
 
+  <!-- Expired-authorization banner (non-blocking; archived mail still shows) -->
+  <div id="auth-notice" style="display:none;"></div>
+
   <!-- Search criteria card -->
   <div class="ec-card">
-    <h2>Search Your email Cabinet</h2>
-
-    <div class="form-group">
-      <label for="s-words">Search</label>
-      <input type="text" id="s-words"
-             placeholder="Type words, names or email addresses — leave blank for most recent">
-      <span class="hint">Matches whole words longer than 5 characters, plus email addresses.</span>
-    </div>
-
-    <div class="form-group" style="margin-bottom:14px;">
-      <label>Accounts</label>
+    <!-- Mailboxes / accounts — always visible at the top -->
+    <div class="form-group" id="account-filters-group" style="margin-bottom:14px;">
+      <label>Mailboxes</label>
       <div id="account-filters" style="display:flex; flex-wrap:wrap; gap:14px; padding:4px 0; min-height:26px; align-items:center;">
         <span class="freezr-spinner"></span>
       </div>
     </div>
 
-    <!-- Advanced filters (collapsible) -->
-    <details id="advanced-details" style="margin-bottom:14px;">
-      <summary style="cursor:pointer; font-size:0.85rem; font-weight:600; color:#374151; user-select:none; padding:6px 0;">
-        ▸ Advanced filters
-      </summary>
-      <div style="margin-top:12px; display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px;">
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="s-newer-than">Newer than</label>
-          <input type="date" id="s-newer-than">
-          <span class="hint">Received after this date.</span>
+    <!-- Search (collapsible) -->
+    <details id="search-details" style="margin-bottom:8px;">
+      <summary class="ec-summary">Search</summary>
+      <div style="margin-top:12px;">
+        <div class="form-group">
+          <label for="s-words">Words</label>
+          <input type="text" id="s-words"
+                 placeholder="Type words, names or email addresses — leave blank for most recent">
+          <span class="hint">Matches whole words longer than 5 characters, plus email addresses.</span>
         </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="s-older-than">Older than</label>
-          <input type="date" id="s-older-than">
-          <span class="hint">Received before this date.</span>
+        <div class="form-group" style="margin-bottom:14px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:500;">
+            <input type="checkbox" id="s-on-server">
+            Only show emails still on the mail server
+          </label>
+          <span class="hint">Hides messages that were deleted from the mail server but kept in your archive.</span>
         </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="s-larger-than">Larger than (MB)</label>
-          <input type="number" id="s-larger-than" min="0" step="0.1" placeholder="e.g. 5">
-          <span class="hint">Original email size above this threshold.</span>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; margin-bottom:16px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="s-newer-than">Newer than</label>
+            <input type="date" id="s-newer-than">
+            <span class="hint">Received after this date.</span>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="s-older-than">Older than</label>
+            <input type="date" id="s-older-than">
+            <span class="hint">Received before this date.</span>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="s-larger-than">Larger than (MB)</label>
+            <input type="number" id="s-larger-than" min="0" step="0.1" placeholder="e.g. 5">
+            <span class="hint">Original email size above this threshold.</span>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <button id="btn-search" class="btn btn-primary">Search</button>
+          <button id="btn-clear" class="btn btn-secondary">Clear</button>
         </div>
       </div>
     </details>
 
-    <div style="display:flex; gap:10px; align-items:center;">
-      <button id="btn-search" class="btn btn-primary">Search</button>
-      <button id="btn-clear" class="btn btn-secondary">Clear</button>
-      <span id="search-count" style="font-size:0.82rem; color:#6b7280;"></span>
-    </div>
+    <!-- Filter results (collapsible; client-side narrowing of the loaded results — no re-query) -->
+    <details id="result-filters" style="display:none; margin-bottom:0;">
+      <summary class="ec-summary">Filter results</summary>
+      <div style="margin-top:12px;">
+        <p class="hint" style="margin-bottom:12px;">Uncheck to hide loaded emails by account or mailbox. This only filters what's already shown — it doesn't re-search.</p>
+        <div class="form-group" id="filter-accounts-group" style="margin-bottom:12px;">
+          <label>Accounts</label>
+          <div id="filter-accounts" class="filter-chips"></div>
+        </div>
+        <div class="form-group" id="filter-folders-group" style="margin-bottom:0;">
+          <label>Mailboxes</label>
+          <div id="filter-folders" class="filter-chips"></div>
+        </div>
+      </div>
+    </details>
   </div>
 
   <!-- Bulk action bar (shown when messages are selected) -->
@@ -60,8 +82,11 @@
 
   <!-- Results card -->
   <div class="ec-card">
-    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f0f2f7;">
-      <h2 style="margin-bottom:0; border-bottom:none; padding-bottom:0;">Results</h2>
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f0f2f7; gap:10px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:baseline; gap:10px; min-width:0;">
+        <h2 style="margin-bottom:0; border-bottom:none; padding-bottom:0;">Results</h2>
+        <span id="search-count" style="font-size:0.82rem; color:#6b7280;"></span>
+      </div>
       <label id="select-all-wrap" style="display:none; align-items:center; gap:6px; font-size:0.82rem; color:#374151; cursor:pointer;">
         <input type="checkbox" id="select-all">
         Select all
@@ -72,6 +97,23 @@
     </div>
     <div id="load-more-wrap" style="text-align:center; margin-top:12px; display:none;">
       <button id="btn-load-more" class="btn btn-secondary btn-sm">Load more</button>
+    </div>
+  </div>
+
+  <!-- Message detail modal -->
+  <div id="msg-modal" class="ec-modal" style="display:none;" aria-hidden="true">
+    <div class="ec-modal-backdrop" data-close></div>
+    <div class="ec-modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-subject">
+      <button class="ec-modal-close" data-close aria-label="Close">✕</button>
+      <div class="ec-modal-head">
+        <h2 id="modal-subject" class="ec-modal-subject"></h2>
+        <div id="modal-meta" class="ec-modal-meta"></div>
+      </div>
+      <div id="modal-attachments" class="ec-modal-attachments"></div>
+      <div id="modal-body" class="ec-modal-body"></div>
+      <div class="ec-modal-foot">
+        <a id="modal-eml" class="btn btn-secondary btn-sm" style="display:none;">⬇ Download .eml</a>
+      </div>
     </div>
   </div>
 </div>
