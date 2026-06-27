@@ -90,7 +90,10 @@ async function onRunNow () {
   els.runBtn.disabled = true
   els.runStatus.textContent = 'Running one backup cycle…'
   try {
-    const res = await freezr.jobs.run(JOB_NAME, { force: true })
+    // Match the manifest's backup job resources for on-demand runs (run-now's maxRuntime/memoryMb come
+    // from the request, not the manifest). 1024MB so attachment-heavy backfill batches don't OOM the
+    // serverless function; 300s so a full batch + new-mail poll has time to finish.
+    const res = await freezr.jobs.run(JOB_NAME, { force: true }, { maxRuntime: '300s', memoryMb: 1024 })
     if (res && res.ok) {
       const r = res.result || {}
       if (r.skipped) els.runStatus.textContent = 'Job ran but skipped (' + r.skipped + ').'
@@ -100,11 +103,28 @@ async function onRunNow () {
       els.runStatus.textContent = '✗ ' + ((res && res.error) || 'job failed')
     }
   } catch (err) {
-    els.runStatus.textContent = '✗ ' + (err.message || err)
+    els.runStatus.textContent = jobRunMessage(err)
   } finally {
     els.runBtn.disabled = false
     if (typeof window.refreshStatusPage === 'function') window.refreshStatusPage()
   }
+}
+
+/**
+ * Turn a thrown freezr.jobs.run error into a user-facing line.
+ * A 503 with no error body is NOT an actionable failure: the run request just
+ * couldn't complete synchronously (a long backfill batch, or the runner was busy)
+ * — the job typically keeps running server-side. Report that softly rather than as
+ * a red ✗, and never render a bare error object ("[object Object]").
+ */
+function jobRunMessage (err) {
+  const status = err && err.response && err.response.status
+  const data = (err && err.errorData) || {}
+  const detail = data.error || data.message || (err && err.message)
+  if (status === 503 && !detail) {
+    return '⏳ Backup is running in the background — refresh in a moment to see updated progress.'
+  }
+  return '✗ ' + (detail || ('request failed' + (status ? ' (' + status + ')' : '')))
 }
 
 function summarise (accounts) {

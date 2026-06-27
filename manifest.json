@@ -48,6 +48,7 @@
       "name": "backup",
       "schedule": "hourly",
       "maxRuntime": "300s",
+      "memoryMb": 1024,
       "description": "Backs up enabled accounts bit by bit. Runs hourly: while still backfilling it archives one batch of older mail per run (plus a new-mail check); once an account's archive is complete it only checks for new mail, throttled to ~once a day. So a single hourly schedule is effectively 'hourly while backing up, daily for new items'. Respects the auto_backup_enabled off switch in prefs."
     }
   ],
