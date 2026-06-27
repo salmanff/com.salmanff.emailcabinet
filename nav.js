@@ -28,7 +28,7 @@ export function renderNav (activePage) {
     <nav class="ec-nav">
       <a class="ec-nav-brand" href="/apps/${freezrMeta.appName}/index">
         <img class="ec-nav-logo" src="${logoSrc}" alt="">
-        <span>Email Cabinet</span>
+        <span>Mail Cabinet</span>
       </a>
       ${links}
     </nav>`

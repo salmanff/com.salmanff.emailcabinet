@@ -1,5 +1,5 @@
 /**
- * onboarding.js — First-run experience for Email Cabinet.
+ * onboarding.js — First-run experience for Mail Cabinet.
  *
  * Evaluates whether the user is ready to use the app (mail permission granted,
  * at least one mailbox connected, and something archived). When the essentials
@@ -20,7 +20,7 @@ const SEARCH_URL       = '/apps/' + freezrMeta.appName + '/search'
  * README so the two never drift apart.
  */
 export const APP_INTRO_HTML = `
-  <p><strong>Email Cabinet</strong> backs up your email into your own personal
+  <p><strong>Mail Cabinet</strong> backs up your email into your own personal
   freezr storage. Every message is saved as a standard <code>.eml</code> file
   (with its attachments stored alongside), then indexed so you can search your
   whole history by word, sender, date or size — and safely prune your live
@@ -88,8 +88,8 @@ function buildSteps (state) {
       done: state.mailPerm,
       title: 'Grant mail access',
       body: state.mailPerm
-        ? 'Email Cabinet can read your connected mailboxes.'
-        : 'Email Cabinet needs permission to read your mail before it can archive anything.',
+        ? 'Mail Cabinet can read your connected mailboxes.'
+        : 'Mail Cabinet needs permission to read your mail before it can archive anything.',
       action: state.mailPerm ? null : { href: APP_SETTINGS_URL, label: 'Open App Settings' }
     },
     {
@@ -108,7 +108,7 @@ function buildSteps (state) {
       title: 'Enable background backups (optional)',
       body: jobPermsDone
         ? 'Background backup is permitted — you can switch it on from the status page.'
-        : 'Grant the run / schedule permissions if you want Email Cabinet to keep archiving automatically in the background. You can always back up manually instead.',
+        : 'Grant the run / schedule permissions if you want Mail Cabinet to keep archiving automatically in the background. You can always back up manually instead.',
       action: jobPermsDone ? null : { href: APP_SETTINGS_URL, label: 'Open App Settings' }
     },
     {
@@ -149,7 +149,7 @@ export function renderOnboarding (container, state) {
   const steps = buildSteps(state)
   container.innerHTML = `
     <div class="ec-card ec-intro">
-      <h2>Welcome to Email Cabinet</h2>
+      <h2>Welcome to Mail Cabinet</h2>
       ${APP_INTRO_HTML}
     </div>
     <div class="ec-card">

@@ -113,10 +113,10 @@ export async function queryMessages (query, skip) {
   })
 }
 
-/** Delete a single message record from the local archive. */
-export async function deleteLocalMessage (id) {
-  return await freezr.delete('messages', id)
-}
+// Full local delete (message record + EML file + stripped attachment files) lives in the
+// sync data layer; re-export it so the search page removes a message cleanly instead of
+// orphaning its files. Takes (accountId, messageId) — NOT the record _id.
+export { deleteLocalCompletely } from './syncData.js'
 
 /**
  * Trash a message on the mail server.

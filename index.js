@@ -1,6 +1,6 @@
 import { renderNav } from './nav.js'
 import { runBackupForAccount } from './sync.js'
-import { loadPrefs, listSyncStatus, setAccountEnabled, countMessages, countAttachments } from './syncData.js'
+import { loadPrefs, listSyncStatus, setAccountEnabled, countMessages, countAttachments, reconcileAccountCounts } from './syncData.js'
 import { initJobControl } from './jobControl.js'
 import { evaluateOnboarding, renderOnboarding, renderGettingStarted } from './onboarding.js'
 
@@ -80,6 +80,15 @@ async function loadAccounts () {
     const syncRecords = await listSyncStatus()
     syncMap = {}
     syncRecords.forEach(s => { syncMap[s.account_id] = s })
+
+    // Self-heal counter drift: recount each account that has a sync record against
+    // the real collections, so "Messages archived" matches the Archive Overview.
+    await Promise.all(accounts.map(async (acc) => {
+      if (!syncMap[acc.connectionName]) return // never backed up → nothing to reconcile
+      try {
+        syncMap[acc.connectionName] = await reconcileAccountCounts(acc.connectionName, syncMap[acc.connectionName])
+      } catch (e) { console.warn('Reconcile failed for', acc.connectionName, e) }
+    }))
 
     accountsList.innerHTML = accounts.map(renderAccountCard).join('')
 
@@ -187,6 +196,7 @@ async function runBackup () {
 
   const batchSize = Number(prefs.batch_size) || 50
   const strip = prefs.strip_attachments !== false
+  const deleteOnServerDelete = prefs.delete_on_server_delete === true || prefs.delete_on_server_delete === 'true'
 
   for (const accId of checked) {
     const account = accounts.find(a => a.connectionName === accId)
@@ -196,6 +206,7 @@ async function runBackup () {
       const result = await runBackupForAccount(account, {
         batchSize,
         stripAttachments: strip,
+        deleteOnServerDelete,
         onProgress: ({ total, done }) => {
           const pct = total ? Math.round((done / total) * 100) : 0
           backupProgressBar.style.width = pct + '%'

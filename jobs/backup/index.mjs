@@ -1,5 +1,5 @@
 /**
- * jobs/backup/index.mjs — Background backup job for Email Cabinet.
+ * jobs/backup/index.mjs — Background backup job for Mail Cabinet.
  *
  * Runs server-side (headless). `freezr` is the full client API (query/create/upload/
  * connections.mail/…). This file is SELF-CONTAINED on purpose: a job is bundled/zipped
@@ -42,6 +42,7 @@ export async function handler (freezr, params) {
 
   const batchSize = Number(prefs.batch_size) || 50
   const strip = prefs.strip_attachments !== false
+  const deleteOnServerDelete = truthy(prefs.delete_on_server_delete)
 
   // Which accounts are selected for backup? The Status-page toggle writes `enabled`
   // onto each sync_status record; cross-reference with the live connection list so we
@@ -80,7 +81,7 @@ export async function handler (freezr, params) {
         // PHASE 1 — still walking history backwards: one batch + catch any brand-new mail.
         const back = await runBackfillBatch(freezr, account, { batchSize, strip })
         if (back.reauth) { report.push({ accId, reauth: true }); continue }
-        const poll = await pollNewMail(freezr, account, { strip })
+        const poll = await pollNewMail(freezr, account, { strip, deleteOnServerDelete })
         report.push({ accId, phase: 'backfill', ...back, newMail: poll.archived || 0, justCompleted: back.complete })
       } else {
         // PHASE 2 — archive complete: only poll for new mail, throttled to ~daily.
@@ -89,7 +90,7 @@ export async function handler (freezr, params) {
           report.push({ accId, phase: 'complete', skipped: 'throttled', nextCheckInMs: NEW_CHECK_INTERVAL_MS - (now - last) })
           continue
         }
-        const poll = await pollNewMail(freezr, account, { strip })
+        const poll = await pollNewMail(freezr, account, { strip, deleteOnServerDelete })
         if (poll.reauth) { report.push({ accId, reauth: true }); continue }
         await upsertSyncStatus(freezr, accId, { last_new_check_at: now })
         report.push({ accId, phase: 'complete', newMail: poll.archived || 0, attachments: poll.attCount || 0 })
@@ -203,7 +204,7 @@ async function runBackfillBatch (freezr, account, { batchSize, strip }) {
  *    re-seed. For an account still backfilling, the backward walk will reach that mail
  *    anyway, so re-seeding from now is safe.
  */
-async function pollNewMail (freezr, account, { strip }) {
+async function pollNewMail (freezr, account, { strip, deleteOnServerDelete }) {
   const accId = account.connectionName
   const provider = account.provider || 'gmail'
   const sync = (await getSyncStatus(freezr, accId)) || {}
@@ -245,6 +246,9 @@ async function pollNewMail (freezr, account, { strip }) {
           console.warn('archive (new) failed for', meta.id, err && err.message)
         }
       }
+
+      // Reflect moves + deletes for already-archived messages in the same page of changes.
+      await applyMetadataChanges(freezr, accId, res.changes || [], { deleteOnServerDelete })
 
       token = res.nextToken || token
       if (!res.changes || res.changes.length === 0) break
@@ -504,6 +508,74 @@ async function findExistingMessageIds (freezr, ids) {
 
 async function writeMessageRecord (freezr, rec) {
   return await freezr.create('messages', rec)
+}
+
+// ── Reflecting provider-side changes (moves / deletes) — mirrors syncData.js ─────
+async function findMessageRecord (freezr, accountId, messageId) {
+  const rows = await freezr.query('messages',
+    { account_id: accountId, message_id: messageId }, { count: 1 })
+  return (rows && rows[0]) || null
+}
+
+/** Apply a folder/label delta to an archived record. Returns true if folders changed. */
+async function applyFolderChange (freezr, accountId, messageId, labels, added) {
+  const rec = await findMessageRecord(freezr, accountId, messageId)
+  if (!rec) return false
+  const current = Array.isArray(rec.folders) ? rec.folders : []
+  const set = new Set(current)
+  ;(Array.isArray(labels) ? labels : [labels]).filter(Boolean)
+    .forEach(l => { if (added) set.add(l); else set.delete(l) })
+  const next = [...set]
+  if (next.slice().sort().join(' ') === current.slice().sort().join(' ')) return false
+  await freezr.updateFields('messages', rec._id, { folders: next })
+  return true
+}
+
+/** Flag an archived record as deleted-on-server, KEEPING the local copy. */
+async function flagProviderDeleted (freezr, accountId, messageId) {
+  const rec = await findMessageRecord(freezr, accountId, messageId)
+  if (!rec || rec.provider_deleted === true) return false
+  await freezr.updateFields('messages', rec._id, { provider_deleted: true })
+  return true
+}
+
+/** Permanently remove an archived message locally: EML file + attachment files + record. */
+async function deleteLocalCompletely (freezr, accountId, messageId) {
+  const rec = await findMessageRecord(freezr, accountId, messageId)
+  if (!rec) return false
+  if (rec.eml_path) {
+    try { await freezr.deleteFile(rec.eml_path) } catch (e) { console.warn('Could not delete EML', rec.eml_path, e && e.message) }
+  }
+  try {
+    const atts = await freezr.query('files',
+      { kind: 'attachment', message_id: messageId, account_id: accountId })
+    for (const a of (atts || [])) {
+      try { await freezr.deleteFile(a._id) } catch (e) { console.warn('Could not delete attachment', a._id, e && e.message) }
+    }
+  } catch (e) { console.warn('Could not list attachments for delete', e && e.message) }
+  await freezr.delete('messages', rec._id)
+  return true
+}
+
+/**
+ * Reflect non-add provider changes onto already-archived records (moves + deletes).
+ * Pure DB writes — log and continue on failure. The counter isn't adjusted here; the
+ * Status page reconciles messages_archived from the collection on next view.
+ */
+async function applyMetadataChanges (freezr, accId, changes, { deleteOnServerDelete }) {
+  for (const c of changes) {
+    if (!c || !c.messageId) continue // messageAdded carries `message`, not `messageId`
+    try {
+      if (c.type === 'labelAdded') await applyFolderChange(freezr, accId, c.messageId, c.labels, true)
+      else if (c.type === 'labelRemoved') await applyFolderChange(freezr, accId, c.messageId, c.labels, false)
+      else if (c.type === 'messageDeleted') {
+        if (deleteOnServerDelete) await deleteLocalCompletely(freezr, accId, c.messageId)
+        else await flagProviderDeleted(freezr, accId, c.messageId)
+      }
+    } catch (err) {
+      console.warn('📥[backup] could not apply provider change', c.type, c.messageId, err && err.message)
+    }
+  }
 }
 
 async function markReauth (freezr, accId) {

@@ -2,7 +2,7 @@
  * search.js — Entry point for the search page. Wires all UI events.
  */
 import { renderNav } from './nav.js'
-import { buildQuery, queryMessages, deleteLocalMessage, trashOnServer, markProviderDeleted, loadAccounts, loadFolders, isTokenExpired, PAGE_SIZE } from './searchData.js'
+import { buildQuery, queryMessages, deleteLocalCompletely, trashOnServer, markProviderDeleted, loadAccounts, loadFolders, isTokenExpired, PAGE_SIZE } from './searchData.js'
 import { renderMessageRow, updateActionBar, syncSelectAll, markRowDeleted, folderDisplayNames } from './searchUi.js'
 import { initMessageModal, openMessageModal, setFolderNameMaps } from './searchModal.js'
 
@@ -29,7 +29,7 @@ const actionStatus  = document.getElementById('action-status')
 const btnSearch     = document.getElementById('btn-search')
 const btnClear      = document.getElementById('btn-clear')
 const btnLoadMore   = document.getElementById('btn-load-more')
-const btnDeleteLocal = document.getElementById('btn-delete-local')
+const btnDeleteBoth  = document.getElementById('btn-delete-both')
 const btnTrashServer = document.getElementById('btn-trash-server')
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -354,28 +354,40 @@ selectAllEl.addEventListener('change', () => {
 })
 
 // ── Bulk actions ──────────────────────────────────────────────────────────────
-btnDeleteLocal.addEventListener('click', async () => {
+// "Delete everywhere" — trash on the mail server AND remove the local archive copy
+// (record + EML + attachment files). The server delete runs first: if it fails (e.g. a
+// read-only connection or expired token) we keep the local copy and report the error,
+// rather than losing the archive while the message still lives on the server.
+btnDeleteBoth.addEventListener('click', async () => {
   const boxes = getCheckedBoxes()
   if (!boxes.length) return
-  if (!confirm(`Delete ${boxes.length} message(s) from your local archive? This cannot be undone.`)) return
+  if (!confirm(`Delete ${boxes.length} message(s) from BOTH the mail server and your archive? This cannot be undone.`)) return
 
   setActionBusy(true, 'Deleting…')
-  let done = 0, failed = 0
+  let done = 0, failed = 0, authExpired = false
 
   for (const cb of boxes) {
+    const row   = cb.closest('.msg-row')
+    const accId = row?.dataset.account || ''
+    const msgId = row?.dataset.msgid   || ''
+    if (!accId || !msgId) { failed++; continue }
     try {
-      await deleteLocalMessage(cb.dataset.id)
-      const row = cb.closest('.msg-row')
+      await trashOnServer(accId, msgId)
+      await deleteLocalCompletely(accId, msgId)
       if (row) { row.remove(); totalShown-- }
       msgById.delete(cb.dataset.id)
       done++
     } catch (err) {
-      console.warn('Delete failed', cb.dataset.id, err)
+      // A single expired/read-only connection shouldn't navigate away mid-action and lose
+      // the selection — note it and keep going (other accounts may succeed).
+      if (isTokenExpired(err)) { authExpired = true; failed++; continue }
+      console.warn('Delete everywhere failed', msgId, err)
       failed++
     }
   }
 
-  setActionBusy(false, failed ? `Done — ${failed} error(s)` : `Deleted ${done}`)
+  const note = authExpired ? ' — reconnect expired accounts at /account/resources' : ''
+  setActionBusy(false, failed ? `Done — ${failed} error(s)${note}` : `Deleted ${done} everywhere`)
   applyResultFilter()  // recompute visible/filtered counts + action bar after removals
   if (totalShown === 0) selectAllWrap.style.display = 'none'
 })
@@ -413,7 +425,7 @@ btnTrashServer.addEventListener('click', async () => {
 })
 
 function setActionBusy (busy, msg) {
-  btnDeleteLocal.disabled  = busy
+  btnDeleteBoth.disabled   = busy
   btnTrashServer.disabled  = busy
   actionStatus.textContent = msg || ''
 }

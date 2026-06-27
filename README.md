@@ -1,6 +1,6 @@
-# Email Cabinet
+# Mail Cabinet
 
-**Email Cabinet** backs up your email into your own personal freezr storage.
+**Mail Cabinet** backs up your email into your own personal freezr storage.
 Every message is saved as a standard `.eml` file (with its attachments stored
 alongside), then indexed so you can search your whole history by word, sender,
 date or size — and safely prune your live mailbox once a message is archived.
@@ -21,8 +21,14 @@ job on your own compute. No third party holds your email.
   backfilling, then a throttled new-mail check once the mailbox is complete).
 - **Search** your archive instantly by keyword, sender / recipient address,
   date range or message size.
-- **Manage your mailbox** from the archive: delete a local copy, or trash /
-  delete the original on the mail server once it is safely backed up.
+- **Manage your mailbox** from the archive with two clear actions: *Delete on
+  server, keep copy* (trashes the original on the mail server but keeps your
+  archived copy) or *Delete everywhere* (trashes on the server **and** removes
+  the local copy — message record, `.eml` and attachments).
+- **Stay in sync**: when mail is moved between folders/labels on the server, the
+  archive's folders are updated; when a message is deleted on the server it is
+  flagged as such (your copy is kept) — unless you enable *Delete locally if
+  deleted on server* in Preferences, which removes the local copy to match.
 
 ## Getting started
 

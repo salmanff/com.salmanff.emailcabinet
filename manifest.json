@@ -1,25 +1,25 @@
 {
   "identifier": "com.salmanff.emailcabinet",
   "version": "0.02",
-  "display_name": "Email Cabinet",
+  "display_name": "Mail Cabinet",
   "description": "Back up and search your email archive locally.",
   "pages": {
     "index": {
-      "page_title": "Email Cabinet – Status",
+      "page_title": "Mail Cabinet – Status",
       "html_file": "index.html",
       "css_files": ["app.css"],
       "modules": ["index.js"],
       "Description": "Status page: connected accounts, archive stats, and backup trigger."
     },
     "prefs": {
-      "page_title": "Email Cabinet – Preferences",
+      "page_title": "Mail Cabinet – Preferences",
       "html_file": "prefs.html",
       "css_files": ["app.css"],
       "modules": ["prefs.js"],
       "Description": "User preferences form: batch size, deletion rules, storage options."
     },
     "search": {
-      "page_title": "Email Cabinet – Search",
+      "page_title": "Mail Cabinet – Search",
       "html_file": "search.html",
       "css_files": ["app.css"],
       "modules": ["search.js"],
