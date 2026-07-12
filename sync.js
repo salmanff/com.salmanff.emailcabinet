@@ -19,137 +19,267 @@ const mail = () => freezr.connections.mail
 /** Booleans are persisted as strings in sync_status — read them tolerantly. */
 function truthy (v) { return v === true || v === 'true' }
 
+// ───────────────────────── resilient archiving (Part A) ─────────────────────────
+// Never let a single message failure silently advance the cursor past unarchived mail.
+//   • INLINE_RETRIES    immediate retries absorb transient blips.
+//   • a persistent failure QUEUE (sync_status.failed) re-tries survivors on later runs
+//     up to MAX_ARCHIVE_RETRIES, so a skipped message is never lost to a gap.
+//   • CONSECUTIVE_ABORT back-to-back failures ⇒ connectivity: stop without advancing.
+const INLINE_RETRIES = 2
+const MAX_ARCHIVE_RETRIES = 4
+const CONSECUTIVE_ABORT = 3
+const PAUSE_MSG = 'Backup paused after repeated fetch failures — will retry next run.'
+const ALL_SCOPE = '__all__'
+
+function errMsg (e) { return String((e && e.message) || e || 'unknown error').slice(0, 300) }
+
+/** Archive one message, retrying transient errors inline. → {ok,result} | {reauth} | {failed,error} */
+async function archiveWithRetry (accId, provider, meta, strip) {
+  let lastErr
+  for (let attempt = 0; attempt <= INLINE_RETRIES; attempt++) {
+    try { return { ok: true, result: await archiveOne(accId, provider, meta, strip) } } catch (err) {
+      if (mail().handleTokenExpired(err)) return { reauth: true }
+      lastErr = err
+    }
+  }
+  return { failed: true, error: errMsg(lastErr) }
+}
+
+/** Archive a list of metas; remember failures for retry; bail on reauth/connectivity. */
+async function archiveMetaList (accId, provider, metas, strip, existing, onProgress) {
+  let archived = 0; let attCount = 0; let newestArchivedAt = 0; let consecutive = 0; let done = 0
+  const total = metas.length
+  const newFailures = []
+  for (const meta of metas) {
+    done++
+    if (!existing || !existing.has(meta.id)) {
+      const res = await archiveWithRetry(accId, provider, meta, strip)
+      if (res.reauth) return { archived, attCount, newestArchivedAt, newFailures, reauth: true }
+      if (res.ok) {
+        archived++
+        attCount += res.result.attachmentCount
+        if (res.result.receivedAt > newestArchivedAt) newestArchivedAt = res.result.receivedAt
+        consecutive = 0
+      } else {
+        newFailures.push(meta.id)
+        if (++consecutive >= CONSECUTIVE_ABORT) {
+          if (onProgress) onProgress({ phase: 'archiving', total, done })
+          return { archived, attCount, newestArchivedAt, newFailures, aborted: true }
+        }
+      }
+    }
+    if (onProgress) onProgress({ phase: 'archiving', total, done })
+  }
+  return { archived, attCount, newestArchivedAt, newFailures }
+}
+
+/** Retry the persistent failure queue; return archived counts + the queue to persist. */
+async function drainFailedQueue (accId, provider, strip, queue) {
+  if (!Array.isArray(queue) || queue.length === 0) {
+    return { archived: 0, attCount: 0, newestArchivedAt: 0, queue: Array.isArray(queue) ? queue : [] }
+  }
+  let archived = 0; let attCount = 0; let newestArchivedAt = 0; let consecutive = 0
+  const existing = await findExistingMessageIds(queue.map(f => f.id))
+  const next = []
+  for (let i = 0; i < queue.length; i++) {
+    const f = queue[i]
+    const attempts = Number(f.attempts) || 0
+    if (existing.has(f.id)) continue
+    if (attempts >= MAX_ARCHIVE_RETRIES) { next.push(f); continue }
+    const res = await archiveWithRetry(accId, provider, { id: f.id }, strip)
+    if (res.reauth) return { archived, attCount, newestArchivedAt, queue, reauth: true }
+    if (res.ok) {
+      archived++
+      attCount += res.result.attachmentCount
+      if (res.result.receivedAt > newestArchivedAt) newestArchivedAt = res.result.receivedAt
+      consecutive = 0
+    } else {
+      if (++consecutive >= CONSECUTIVE_ABORT) {
+        return { archived, attCount, newestArchivedAt, queue: next.concat(queue.slice(i)), aborted: true }
+      }
+      next.push({ id: f.id, attempts: attempts + 1, error: res.error })
+    }
+  }
+  return { archived, attCount, newestArchivedAt, queue: next }
+}
+
+function addFailures (queue, ids) {
+  const have = new Set((queue || []).map(f => f.id))
+  const out = (queue || []).slice()
+  for (const id of ids) if (!have.has(id)) out.push({ id, attempts: 1 })
+  return out
+}
+
+// ───────────────────────── per-folder scopes (Part B) ──────────────────────────
+// Gmail → one cross-folder "all mail" scope. IMAP (Yahoo) has no global view, so we
+// BACKFILL one scope per folder; the new-mail poll stays INBOX-only (getNewer takes no
+// folder at the API layer, and new mail lands in the inbox anyway).
+function scopeFilterFromFolders (foldersPref) {
+  const raw = foldersPref ? String(foldersPref).trim() : ''
+  if (!raw) return null
+  const wanted = raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  return wanted.length ? wanted : null
+}
+
+async function resolveScopes (account, foldersPref) {
+  if ((account.provider || '') !== 'imap') return [{ key: ALL_SCOPE, labelIds: null, name: 'All Mail' }]
+  let folders = []
+  try {
+    const r = await mail().listFolders({ connectionName: account.connectionName })
+    folders = r.folders || []
+  } catch (err) {
+    if (mail().handleTokenExpired(err)) throw err
+    return [{ key: 'INBOX', labelIds: ['INBOX'], name: 'INBOX' }]
+  }
+  const filter = scopeFilterFromFolders(foldersPref)
+  const picked = !filter ? folders : folders.filter(f =>
+    filter.includes(String(f.name || '').toLowerCase()) || filter.includes(String(f.id || '').toLowerCase()))
+  const list = (picked.length ? picked : folders).map(f => ({ key: f.id, labelIds: [f.id], name: f.name || f.id }))
+  return list.length ? list : [{ key: 'INBOX', labelIds: ['INBOX'], name: 'INBOX' }]
+}
+
+function readScopes (sync) { return (sync && sync.scopes && typeof sync.scopes === 'object') ? { ...sync.scopes } : {} }
+
+/** Per-scope backfill cursor, migrating a legacy single-cursor account into '__all__'. */
+function scopeState (sync, key) {
+  const scopes = readScopes(sync)
+  if (scopes[key]) return { page_token: '', complete: false, ...scopes[key] }
+  if (key === ALL_SCOPE && ((sync.page_token || '') !== '' || truthy(sync.complete))) {
+    return { page_token: sync.page_token || '', complete: truthy(sync.complete) }
+  }
+  return { page_token: '', complete: false }
+}
+
 /**
- * Run a single backup batch for one account.
- * @param {object} account  From listAccounts() — needs connectionName, provider.
- * @param {object} options   { batchSize, stripAttachments, onProgress }
- * @returns {object} { archived, attCount, complete, batchSeen } or { aborted:true }
+ * Run a single backup batch for one account: retry queued failures, then page ONE batch
+ * of the first folder still backfilling (Gmail = single all-mail scope; IMAP = per folder).
+ * @returns {object} { archived, attCount, complete, batchSeen } | { aborted:true } | { paused:true }
  */
 export async function runBackupForAccount (account, options = {}) {
-  const { batchSize = 50, stripAttachments = true, deleteOnServerDelete = false, onProgress = () => {} } = options
+  const { batchSize = 50, stripAttachments = true, deleteOnServerDelete = false, folders = '', onProgress = () => {} } = options
   const accId = account.connectionName
   const provider = account.provider || 'gmail'
 
   const sync = (await getSyncStatus(accId)) || {}
   await upsertSyncStatus(accId, { status: 'running', last_error: '' })
 
-  // Once the backward walk has reached the end of history, the archive is COMPLETE:
-  // there can never be an older message to fetch. From then on we only pull NEW mail
-  // via incremental sync, and `complete` must persist (never get recomputed below).
-  if (truthy(sync.complete)) {
+  // Seed the (INBOX) incremental cursor once, so mail arriving during backfill is recoverable.
+  if (!sync.sync_token) {
+    try {
+      const seed = await mail().getNewer({ connectionName: accId })
+      sync.sync_token = seed.nextToken || ''
+      await upsertSyncStatus(accId, { sync_token: sync.sync_token })
+    } catch (err) {
+      if (mail().handleTokenExpired(err)) return { aborted: true }
+      console.warn('Could not seed incremental cursor', err)
+    }
+  }
+
+  let scopes
+  try { scopes = await resolveScopes(account, folders) } catch (err) { return { aborted: true } }
+
+  // Every scope complete → incremental (new-mail) mode; `complete` must persist.
+  if (scopes.every(s => scopeState(sync, s.key).complete)) {
     return runIncrementalForAccount(accId, provider, sync, { stripAttachments, deleteOnServerDelete, onProgress })
   }
 
-  // Counters live OUTSIDE the try so the finally can flush them even when the batch
-  // exits early (mid-batch token expiry). Rows are written one-by-one as we go, so a
-  // lost increment would leave the collection ahead of the counter (the drift bug).
-  let archived = 0
-  let attCount = 0
-  let newestArchivedAt = 0  // max received_at of messages actually archived this batch
-  let countsPersisted = false  // set once any path has committed `archived`/`attCount`
+  let archived = 0; let attCount = 0; let newestArchivedAt = 0
+  let queue = Array.isArray(sync.failed) ? sync.failed : []
 
+  // 1) retry the persistent failure queue first
+  const drained = await drainFailedQueue(accId, provider, stripAttachments, queue)
+  archived += drained.archived; attCount += drained.attCount
+  newestArchivedAt = Math.max(newestArchivedAt, drained.newestArchivedAt)
+  queue = drained.queue
+
+  // 2) pick the first folder still needing backfill
+  let target = null
+  for (const s of scopes) { if (!scopeState(sync, s.key).complete) { target = s; break } }
+
+  if (drained.reauth) {
+    await commitBackfill(accId, sync, { scopes: readScopes(sync), archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: false, status: 'error' })
+    return { aborted: true }
+  }
+  if (drained.aborted || !target) {
+    const acctComplete = !target
+    await commitBackfill(accId, sync, { scopes: readScopes(sync), archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: acctComplete, status: acctComplete ? 'idle' : 'paused', last_error: drained.aborted ? PAUSE_MSG : '' })
+    return { archived, attCount, complete: acctComplete, batchSeen: 0, paused: !!drained.aborted }
+  }
+
+  // 3) page one batch of the target folder
+  const st = scopeState(sync, target.key)
+  let listRes
   try {
-    // Seed the incremental cursor at the START of the very first backup run, so any mail
-    // that arrives DURING the (possibly multi-run) backward walk is captured once we switch
-    // to incremental mode. getNewer() with no lastToken returns a baseline token only.
-    if (!sync.sync_token) {
-      try {
-        const seed = await mail().getNewer({ connectionName: accId })
-        sync.sync_token = seed.nextToken || ''
-        await upsertSyncStatus(accId, { sync_token: sync.sync_token })
-      } catch (err) {
-        if (mail().handleTokenExpired(err)) return { aborted: true }
-        console.warn('Could not seed incremental cursor', err)
-      }
-    }
-
-    const listRes = await mail().listMessages({
+    listRes = await mail().listMessages({
       connectionName: accId,
       limit: batchSize,
-      pageToken: sync.page_token || undefined
+      pageToken: st.page_token || undefined,
+      labelIds: target.labelIds || undefined
     })
-    const messages = listRes.messages || []
-    const nextPageToken = listRes.nextPageToken || null
-
-    onProgress({ phase: 'listed', total: messages.length, done: 0 })
-
-    const existing = await findExistingMessageIds(messages.map(m => m.id))
-
-    let done = 0
-
-    for (const meta of messages) {
-      done++
-      if (!existing.has(meta.id)) {
-        try {
-          const r = await archiveOne(accId, provider, meta, stripAttachments)
-          archived++
-          attCount += r.attachmentCount
-          if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
-        } catch (err) {
-          if (mail().handleTokenExpired(err)) return { aborted: true }
-          console.warn('Failed to archive message', meta.id, err)
-        }
-      }
-      onProgress({ phase: 'archiving', total: messages.length, done })
-    }
-
-    const complete = !nextPageToken
-
-    // Track the oldest receivedAt seen in this batch (covers new + already-archived messages)
-    let batchOldest = Infinity
-    for (const m of messages) {
-      const t = Number(m.receivedAt || 0)
-      if (t > 0 && t < batchOldest) batchOldest = t
-    }
-    const prevOldest = Number(sync.oldest_archived_at) || Infinity
-    const newOldest = batchOldest < prevOldest ? batchOldest : prevOldest
-
-    await upsertSyncStatus(accId, {
-      page_token: nextPageToken || '',
-      complete,
-      status: complete ? 'idle' : 'paused',
-      messages_archived: (Number(sync.messages_archived) || 0) + archived,
-      attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-      // last_synced_at is the WALL-CLOCK time of this run (when we last checked the
-      // server) — deliberately distinct from newest_archived_at (the received date of
-      // the most recent email we actually hold), so a run that finds nothing new can't
-      // masquerade as fresh content. The Status page shows both side by side.
-      last_synced_at: Date.now(),
-      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-      last_error: '',
-      oldest_archived_at: newOldest < Infinity ? newOldest : (sync.oldest_archived_at || 0)
-    })
-    countsPersisted = true
-
-    return { archived, attCount, complete, batchSeen: messages.length }
   } catch (err) {
-    if (mail().handleTokenExpired(err)) return { aborted: true } // counts flushed in finally
-    await upsertSyncStatus(accId, {
-      status: 'error',
-      last_error: err.message,
-      messages_archived: (Number(sync.messages_archived) || 0) + archived,
-      attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-      last_synced_at: Date.now()
-    })
-    countsPersisted = true
-    throw err
-  } finally {
-    // Safety net: if the batch wrote rows but neither the success nor error upsert
-    // committed the counters (e.g. a mid-batch token-expiry `return`), persist them
-    // now so the running total can't fall behind the collection. Cursor/complete are
-    // deliberately left untouched — only the next clean run advances those.
-    if (!countsPersisted && (archived || attCount)) {
-      try {
-        await upsertSyncStatus(accId, {
-          messages_archived: (Number(sync.messages_archived) || 0) + archived,
-          attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-          newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-          last_synced_at: Date.now()
-        })
-      } catch (e) { console.warn('Could not flush archive counters', e) }
+    if (mail().handleTokenExpired(err)) {
+      await commitBackfill(accId, sync, { scopes: readScopes(sync), archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: false, status: 'error' })
+      return { aborted: true }
     }
+    await commitBackfill(accId, sync, { scopes: readScopes(sync), archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: false, status: 'error', last_error: err.message })
+    throw err
   }
+
+  const messages = listRes.messages || []
+  const nextPageToken = listRes.nextPageToken || null
+  onProgress({ phase: 'listed', total: messages.length, done: 0 })
+  const existing = await findExistingMessageIds(messages.map(m => m.id))
+
+  const proc = await archiveMetaList(accId, provider, messages, stripAttachments, existing, onProgress)
+  archived += proc.archived; attCount += proc.attCount
+  newestArchivedAt = Math.max(newestArchivedAt, proc.newestArchivedAt)
+
+  const newScopes = readScopes(sync)
+
+  if (proc.reauth) {
+    newScopes[target.key] = { page_token: st.page_token || '', complete: st.complete }
+    await commitBackfill(accId, sync, { scopes: newScopes, archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: false, status: 'error' })
+    return { aborted: true }
+  }
+  if (proc.aborted) {
+    newScopes[target.key] = { page_token: st.page_token || '', complete: st.complete }
+    await commitBackfill(accId, sync, { scopes: newScopes, archived, attCount, newestArchivedAt, queue, batchOldest: null, complete: false, status: 'paused', last_error: PAUSE_MSG })
+    return { archived, attCount, complete: false, batchSeen: messages.length, paused: true }
+  }
+
+  // clean page: advance the scope cursor, queue survivors, roll up oldest-seen
+  queue = addFailures(queue, proc.newFailures)
+  const scopeComplete = !nextPageToken
+  newScopes[target.key] = { page_token: nextPageToken || '', complete: scopeComplete }
+  let bo = Infinity
+  for (const m of messages) { const t = Number(m.receivedAt || 0); if (t > 0 && t < bo) bo = t }
+  const batchOldest = bo < Infinity ? bo : null
+  const acctComplete = scopes.every(s => (newScopes[s.key] || scopeState(sync, s.key)).complete)
+
+  await commitBackfill(accId, sync, {
+    scopes: newScopes, archived, attCount, newestArchivedAt, queue, batchOldest,
+    complete: acctComplete, status: acctComplete ? 'idle' : 'paused', last_error: ''
+  })
+  return { archived, attCount, complete: acctComplete, batchSeen: messages.length }
+}
+
+/** Persist a backfill result. Counts ADDED to totals; oldest/newest move safely only. */
+async function commitBackfill (accId, sync, f) {
+  const prevOldest = Number(sync.oldest_archived_at) || Infinity
+  const newOldest = (f.batchOldest != null && f.batchOldest < prevOldest) ? f.batchOldest : (Number(sync.oldest_archived_at) || 0)
+  const fields = {
+    scopes: f.scopes,
+    complete: f.complete,
+    status: f.status,
+    messages_archived: (Number(sync.messages_archived) || 0) + (f.archived || 0),
+    attachments_archived: (Number(sync.attachments_archived) || 0) + (f.attCount || 0),
+    last_synced_at: Date.now(),
+    newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, f.newestArchivedAt || 0),
+    oldest_archived_at: newOldest < Infinity ? newOldest : (sync.oldest_archived_at || 0),
+    failed: f.queue || []
+  }
+  if (f.last_error !== undefined) fields.last_error = f.last_error
+  await upsertSyncStatus(accId, fields)
 }
 
 /**
@@ -167,39 +297,32 @@ export async function runBackupForAccount (account, options = {}) {
  *    stopping at the first fully-archived page — then re-seed the cursor.
  */
 async function runIncrementalForAccount (accId, provider, sync, { stripAttachments, deleteOnServerDelete, onProgress }) {
-  // Counters declared outside the try so the finally can flush them on an early exit
-  // (mid-batch token expiry / catch-up abort) — same drift fix as the backward walk.
-  let archived = 0
-  let attCount = 0
-  let newestArchivedAt = 0
-  let countsPersisted = false
+  // First time going incremental: seed the cursor (no gap to recover — we just finished
+  // the backward walk), archive nothing.
+  if (!sync.sync_token) {
+    try {
+      const seed = await mail().getNewer({ connectionName: accId })
+      await upsertSyncStatus(accId, { sync_token: seed.nextToken || '', complete: true, status: 'idle', last_synced_at: Date.now(), last_error: '' })
+      return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true }
+    } catch (err) { if (mail().handleTokenExpired(err)) return { aborted: true }; throw err }
+  }
+
+  let archived = 0; let attCount = 0; let newestArchivedAt = 0; let seen = 0; let expired = false
+  let token = sync.sync_token
+  let queue = Array.isArray(sync.failed) ? sync.failed : []
 
   try {
-    // First time going incremental: seed the cursor. getNewer() with no lastToken
-    // returns changes:[] plus a fresh nextToken to start from. No gap to recover here
-    // (we just finished the backward walk), so nothing is archived.
-    if (!sync.sync_token) {
-      const seed = await mail().getNewer({ connectionName: accId })
-      await upsertSyncStatus(accId, {
-        sync_token: seed.nextToken || '',
-        complete: true,
-        status: 'idle',
-        last_synced_at: Date.now(),
-        last_error: ''
-      })
-      countsPersisted = true
-      return { archived: 0, attCount: 0, complete: true, batchSeen: 0, incremental: true }
-    }
-
-    let seen = 0
-    let expired = false
-    let token = sync.sync_token
+    // Retry queued failures first (recovers gaps left by earlier transient errors).
+    const drained = await drainFailedQueue(accId, provider, stripAttachments, queue)
+    archived += drained.archived; attCount += drained.attCount
+    newestArchivedAt = Math.max(newestArchivedAt, drained.newestArchivedAt)
+    queue = drained.queue
+    if (drained.reauth) { await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'error' }); return { aborted: true } }
 
     // DRAIN loop — keep pulling pages of changes until one comes back empty.
-    const MAX_DRAIN_PAGES = 50  // safety backstop (≈ MAX_DRAIN_PAGES × page size messages)
+    const MAX_DRAIN_PAGES = 50  // safety backstop
     for (let page = 0; page < MAX_DRAIN_PAGES; page++) {
       const res = await mail().getNewer({ connectionName: accId, lastToken: token })
-
       if (res.expired) { expired = true; break }
 
       const added = (res.changes || [])
@@ -208,87 +331,59 @@ async function runIncrementalForAccount (accId, provider, sync, { stripAttachmen
       seen += added.length
 
       const existing = await findExistingMessageIds(added.map(m => m.id))
-      onProgress({ phase: 'archiving', total: added.length, done: 0 })
-      let done = 0
-      for (const meta of added) {
-        done++
-        if (!existing.has(meta.id)) {
-          try {
-            const r = await archiveOne(accId, provider, meta, stripAttachments)
-            archived++
-            attCount += r.attachmentCount
-            if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
-          } catch (err) {
-            if (mail().handleTokenExpired(err)) return { aborted: true } // counts flushed in finally
-            console.warn('Failed to archive message', meta.id, err)
-          }
-        }
-        onProgress({ phase: 'archiving', total: added.length, done })
-      }
+      const proc = await archiveMetaList(accId, provider, added, stripAttachments, existing, onProgress)
+      archived += proc.archived; attCount += proc.attCount
+      newestArchivedAt = Math.max(newestArchivedAt, proc.newestArchivedAt)
+      if (proc.reauth) { await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'error' }); return { aborted: true } }
 
       // Reflect moves + deletes for already-archived messages in the same page of changes.
       await applyMetadataChanges(accId, res.changes || [], { deleteOnServerDelete })
 
+      if (proc.aborted) {
+        await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'paused', last_error: PAUSE_MSG })
+        return { archived, attCount, complete: true, batchSeen: seen, incremental: true, paused: true }
+      }
+
+      queue = addFailures(queue, proc.newFailures)
       token = res.nextToken || token
-      // Caught up: the provider returned no further changes for this cursor.
       if (!res.changes || res.changes.length === 0) break
     }
 
     // Window elapsed — recover the gap by scanning recent mail, then re-seed the cursor.
     if (expired) {
-      const caught = await catchUpNewMail(accId, provider, { stripAttachments, onProgress })
-      // Always fold in whatever catch-up archived, even on abort — those rows are
-      // already written, so the finally must count them.
+      const caught = await catchUpNewMail(accId, provider, stripAttachments, queue, onProgress)
       archived += caught.archived || 0
       attCount += caught.attCount || 0
       if ((caught.newestArchivedAt || 0) > newestArchivedAt) newestArchivedAt = caught.newestArchivedAt
-      if (caught.aborted) return { aborted: true } // counts flushed in finally
+      queue = caught.queue
+      if (caught.reauth) { await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'error' }); return { aborted: true } }
       const seed = await mail().getNewer({ connectionName: accId })
       token = seed.nextToken || ''
     }
 
-    await upsertSyncStatus(accId, {
-      sync_token: token || sync.sync_token || '',
-      complete: true,
-      status: 'idle',
-      messages_archived: (Number(sync.messages_archived) || 0) + archived,
-      attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-      last_synced_at: Date.now(),
-      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-      // Recovery (if the window had expired) is silent — newest_archived_at advancing is
-      // the visible signal. Don't leave an "error" behind for a run that succeeded.
-      last_error: ''
-    })
-    countsPersisted = true
-
+    await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'idle', last_error: '' })
     return { archived, attCount, complete: true, batchSeen: seen, incremental: true, expired }
   } catch (err) {
-    if (mail().handleTokenExpired(err)) return { aborted: true } // counts flushed in finally
-    await upsertSyncStatus(accId, {
-      status: 'error',
-      last_error: err.message,
-      messages_archived: (Number(sync.messages_archived) || 0) + archived,
-      attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-      newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-      last_synced_at: Date.now()
-    })
-    countsPersisted = true
+    if (mail().handleTokenExpired(err)) return { aborted: true }
+    await commitIncr(accId, sync, { token, archived, attCount, newestArchivedAt, queue, status: 'error', last_error: err.message })
     throw err
-  } finally {
-    // Same safety net as the backward walk: flush archived counts if an early `return`
-    // bypassed both the success and error upserts. `complete` stays true regardless —
-    // this function never clears it.
-    if (!countsPersisted && (archived || attCount)) {
-      try {
-        await upsertSyncStatus(accId, {
-          messages_archived: (Number(sync.messages_archived) || 0) + archived,
-          attachments_archived: (Number(sync.attachments_archived) || 0) + attCount,
-          newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, newestArchivedAt),
-          last_synced_at: Date.now()
-        })
-      } catch (e) { console.warn('Could not flush archive counters', e) }
-    }
   }
+}
+
+/** Persist an incremental result. `complete` stays true; status set only when given. */
+async function commitIncr (accId, sync, f) {
+  const fields = {
+    sync_token: f.token || sync.sync_token || '',
+    complete: true,
+    messages_archived: (Number(sync.messages_archived) || 0) + (f.archived || 0),
+    attachments_archived: (Number(sync.attachments_archived) || 0) + (f.attCount || 0),
+    last_synced_at: Date.now(),
+    newest_archived_at: Math.max(Number(sync.newest_archived_at) || 0, f.newestArchivedAt || 0),
+    failed: f.queue || []
+  }
+  if (f.status !== undefined) fields.status = f.status
+  if (f.last_error !== undefined) fields.last_error = f.last_error
+  await upsertSyncStatus(accId, fields)
 }
 
 /**
@@ -325,7 +420,7 @@ async function applyMetadataChanges (accId, changes, { deleteOnServerDelete }) {
  * held, so a fully-archived page means there is nothing newer left to fetch.
  * @returns {object} { archived, attCount, newestArchivedAt } or { aborted:true }
  */
-async function catchUpNewMail (accId, provider, { stripAttachments, onProgress }) {
+async function catchUpNewMail (accId, provider, stripAttachments, queue, onProgress) {
   const MAX_PAGES = 20
   const PAGE = 50
   let pageToken
@@ -339,36 +434,23 @@ async function catchUpNewMail (accId, provider, { stripAttachments, onProgress }
     if (!messages.length) break
 
     const existing = await findExistingMessageIds(messages.map(m => m.id))
-    let newThisPage = 0
-    let done = 0
-    onProgress({ phase: 'archiving', total: messages.length, done: 0 })
-    for (const meta of messages) {
-      done++
-      if (!existing.has(meta.id)) {
-        newThisPage++
-        try {
-          const r = await archiveOne(accId, provider, meta, stripAttachments)
-          archived++
-          attCount += r.attachmentCount
-          if (r.receivedAt > newestArchivedAt) newestArchivedAt = r.receivedAt
-        } catch (err) {
-          // Return partial counts on abort — these rows are written; the caller folds
-          // them into its total so the finally-flush counts them.
-          if (mail().handleTokenExpired(err)) return { aborted: true, archived, attCount, newestArchivedAt }
-          console.warn('Failed to archive message (catch-up)', meta.id, err)
-        }
-      }
-      onProgress({ phase: 'archiving', total: messages.length, done })
-    }
+    const proc = await archiveMetaList(accId, provider, messages, stripAttachments, existing, onProgress)
+    archived += proc.archived
+    attCount += proc.attCount
+    newestArchivedAt = Math.max(newestArchivedAt, proc.newestArchivedAt)
+    if (proc.reauth) return { reauth: true, archived, attCount, newestArchivedAt, queue }
+    if (!proc.aborted) queue = addFailures(queue, proc.newFailures)
 
-    // A page with no new messages = we've reached already-known mail. Everything
+    // A page that surfaced nothing new = we've reached already-known mail; everything
     // beyond is older and (since the account is complete) already archived.
+    const newThisPage = proc.archived + proc.newFailures.length
+    if (proc.aborted) break
     if (newThisPage === 0) break
     pageToken = listRes.nextPageToken
     if (!pageToken) break
   }
 
-  return { archived, attCount, newestArchivedAt }
+  return { archived, attCount, newestArchivedAt, queue }
 }
 
 /** Fetch, store, and index a single message. */

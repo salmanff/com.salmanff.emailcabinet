@@ -157,8 +157,17 @@ function renderAccountCard (acc) {
         ${metric(sync.complete ? 'Oldest backed up ✓' : 'Oldest so far', oldest, !sync.oldest_archived_at)}
       </div>
 
-      ${sync.last_error ? `<div class="account-sync-error">Last error: ${sync.last_error}</div>` : ''}
+      ${sync.last_error ? `<div class="account-sync-error">Last error: ${renderErrorText(sync.last_error)}</div>` : ''}
     </div>`
+}
+
+// Escape error text (it can echo provider messages), then linkify the
+// /account/resources mention so the user can click through to re-auth.
+function renderErrorText (text) {
+  const escaped = String(text).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ))
+  return escaped.replace(/\/account\/resources/g, '<a href="/account/resources" target="_blank" rel="noopener">/account/resources</a>')
 }
 
 function badgeClass (status) {
@@ -207,6 +216,7 @@ async function runBackup () {
         batchSize,
         stripAttachments: strip,
         deleteOnServerDelete,
+        folders: prefs.folders || '',
         onProgress: ({ total, done }) => {
           const pct = total ? Math.round((done / total) * 100) : 0
           backupProgressBar.style.width = pct + '%'
