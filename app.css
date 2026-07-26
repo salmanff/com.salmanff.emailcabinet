@@ -157,6 +157,14 @@ body {
   border-radius: 6px;
   padding: 6px 10px;
 }
+.account-sync-warn {
+  margin-top: 10px;
+  font-size: 0.78rem;
+  color: #92400e;
+  background: #fffbeb;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
 
 /* ── Deleted-on-server message (still in archive) ────────── */
 .msg-row.is-deleted { opacity: 0.78; }

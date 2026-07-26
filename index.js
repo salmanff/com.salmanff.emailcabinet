@@ -90,6 +90,15 @@ async function loadAccounts () {
       } catch (e) { console.warn('Reconcile failed for', acc.connectionName, e) }
     }))
 
+    // A re-auth error stays in the sync record until the next backup cycle clears it.
+    // For accounts showing it, probe the connection: if the user has already
+    // re-authorised, the card says so instead of asking again.
+    await Promise.all(accounts.map(async (acc) => {
+      const sync = syncMap[acc.connectionName]
+      if (!sync || !isReauthError(sync.last_error)) return
+      sync.reauth_resolved = await connectionIsAuthorized(acc.connectionName)
+    }))
+
     accountsList.innerHTML = accounts.map(renderAccountCard).join('')
 
     statAccounts.textContent = accounts.length
@@ -114,7 +123,8 @@ async function loadAccounts () {
  */
 function renderAccountCard (acc) {
   const sync = syncMap[acc.connectionName] || {}
-  const status = sync.complete ? 'complete' : (sync.status || 'idle')
+  let status = sync.complete ? 'complete' : (sync.status || 'idle')
+  if (status === 'error' && sync.reauth_resolved) status = 'waiting'
   const statusBadge = `<span class="badge badge-${badgeClass(status)}">${status}</span>`
   const progressNote = sync.complete
     ? '<span class="badge badge-ok">Archive complete</span>'
@@ -157,8 +167,32 @@ function renderAccountCard (acc) {
         ${metric(sync.complete ? 'Oldest backed up ✓' : 'Oldest so far', oldest, !sync.oldest_archived_at)}
       </div>
 
-      ${sync.last_error ? `<div class="account-sync-error">Last error: ${renderErrorText(sync.last_error)}</div>` : ''}
+      ${renderLastError(sync)}
     </div>`
+}
+
+function isReauthError (text) {
+  return /needs re-authorisation/i.test(text || '')
+}
+
+/** Deliberately not using handleTokenExpired here — a failed probe on page load
+ *  must not auto-redirect the user to the re-auth flow. */
+async function connectionIsAuthorized (connectionName) {
+  try {
+    await freezr.connections.mail.listFolders({ connectionName })
+    return true
+  } catch (err) {
+    return false // still expired (or unreachable) — keep the original warning
+  }
+}
+
+function renderLastError (sync) {
+  if (!sync.last_error) return ''
+  if (sync.reauth_resolved) {
+    return `<div class="account-sync-warn">Last error: Mail connection needed re-authorisation —
+      now re-authorised and waiting for the next sync cycle.</div>`
+  }
+  return `<div class="account-sync-error">Last error: ${renderErrorText(sync.last_error)}</div>`
 }
 
 // Escape error text (it can echo provider messages), then linkify the
@@ -171,7 +205,7 @@ function renderErrorText (text) {
 }
 
 function badgeClass (status) {
-  return { running: 'ok', complete: 'ok', idle: 'idle', paused: 'warn', error: 'error' }[status] || 'idle'
+  return { running: 'ok', complete: 'ok', idle: 'idle', paused: 'warn', waiting: 'warn', error: 'error' }[status] || 'idle'
 }
 
 function updateBackupButton () {

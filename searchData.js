@@ -139,11 +139,14 @@ export async function markProviderDeleted (id) {
  * Fetch the archived .eml text for a message straight from freezr storage.
  * Same-origin file URL — no mail-server round-trip — so it works for messages
  * that have since been deleted on the server too. Throws on a non-OK response.
+ * Private userfiles need a fileToken on the URL (the cookie path is retired),
+ * so the URL is minted per fetch via tokenizedFileUrl.
  */
 export async function fetchEmlText (emlPath) {
-  const url = freezr.getFileUrl(emlPath)
+  if (!emlPath) throw new Error('No archived copy on file')
+  const url = await freezr.utils.tokenizedFileUrl(emlPath)
   if (!url) throw new Error('No archived copy on file')
-  const res = await fetch(url, { credentials: 'same-origin' })
+  const res = await fetch(url)
   if (!res.ok) throw new Error('Could not load archived email (' + res.status + ')')
   return await res.text()
 }

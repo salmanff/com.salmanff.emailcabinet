@@ -66,6 +66,21 @@ function fmtAddrList (list) {
   }).filter(Boolean).join(', ')
 }
 
+/**
+ * Download a stored userfile. The fileToken on a private-file URL expires after
+ * ~10 minutes and the modal can stay open longer, so the token is minted fresh
+ * at click time — never baked into an href at render time.
+ */
+async function downloadStoredFile (filePath, name) {
+  const url = await freezr.utils.tokenizedFileUrl(filePath)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name || 'attachment'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 function fileIcon (mime, filename) {
   const m = String(mime || '').toLowerCase()
   const ext = String(filename || '').split('.').pop().toLowerCase()
@@ -100,15 +115,22 @@ function sanitize (html) {
 
 /**
  * Map each inline-image Content-ID to a usable URL, all from the archive:
- *  - stripped attachments → the stored file's URL
+ *  - stripped attachments → the stored file's tokenized URL (private userfiles
+ *    need a fileToken; the body renders in a Shadow DOM, which
+ *    freezr.utils.refreshFileTokens() does NOT scan, so tokenize here explicitly)
  *  - embedded attachments → a blob URL built from the parsed bytes
  */
-function buildCidMap (parsed) {
+async function buildCidMap (parsed) {
   const map = {}
   if (!parsed) return map
-  ;(parsed.strippedRefs || []).forEach(r => {
-    if (r.cid && r.file_ref) map[r.cid] = freezr.getFileUrl(r.file_ref)
-  })
+  const stripped = (parsed.strippedRefs || []).filter(r => r.cid && r.file_ref)
+  await Promise.all(stripped.map(async r => {
+    try {
+      map[r.cid] = await freezr.utils.tokenizedFileUrl(r.file_ref)
+    } catch (err) {
+      console.warn('Could not tokenize inline image', r.file_ref, err)
+    }
+  }))
   ;(parsed.attachments || []).forEach(a => {
     if (a.cid && a.bytes) {
       const url = URL.createObjectURL(new Blob([a.bytes], { type: a.mimeType || 'application/octet-stream' }))
@@ -135,7 +157,7 @@ function relinkInlineImages (shadow, cidMap) {
 }
 
 /** Render the parsed body into a fresh Shadow DOM host (scopes the email's CSS). */
-function renderBody (parsed) {
+async function renderBody (parsed) {
   bodyEl.innerHTML = ''
   const host = document.createElement('div')
   bodyEl.appendChild(host)
@@ -150,7 +172,7 @@ function renderBody (parsed) {
       a.setAttribute('target', '_blank')
       a.setAttribute('rel', 'noopener noreferrer')
     })
-    relinkInlineImages(shadow, buildCidMap(parsed))
+    relinkInlineImages(shadow, await buildCidMap(parsed))
   } else if (parsed && parsed.bodyText) {
     const pre = document.createElement('pre')
     pre.className = 'ec-modal-pre'
@@ -171,6 +193,18 @@ export function initMessageModal () {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && isOpen()) closeModal()
   })
+  if (emlLink) {
+    emlLink.addEventListener('click', async e => {
+      e.preventDefault()
+      const path = emlLink.dataset.filePath
+      if (!path) return
+      try {
+        await downloadStoredFile(path, emlLink.getAttribute('download') || 'email.eml')
+      } catch (err) {
+        console.warn('Could not download .eml', err)
+      }
+    })
+  }
 }
 
 function closeModal () {
@@ -219,12 +253,14 @@ export async function openMessageModal (msg) {
   }
   metaEl.innerHTML = rows.join('')
 
-  // ── .eml download ──
+  // ── .eml download (tokenized at click time — see downloadStoredFile) ──
   if (msg.eml_path) {
-    emlLink.href = freezr.getFileUrl(msg.eml_path)
+    emlLink.dataset.filePath = msg.eml_path
+    emlLink.href = '#'
     emlLink.setAttribute('download', (msg.subject || 'email').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) + '.eml')
     emlLink.style.display = 'inline-block'
   } else {
+    delete emlLink.dataset.filePath
     emlLink.style.display = 'none'
   }
 
@@ -250,7 +286,7 @@ async function loadArchive (msg) {
   try {
     const text = await fetchEmlText(msg.eml_path)
     const parsed = parseEml(text)
-    renderBody(parsed)
+    await renderBody(parsed)
     return parsed
   } catch (err) {
     console.warn('Could not load archived EML', err)
@@ -304,18 +340,33 @@ function attHeader (n) {
 
 /** Stripped attachments / file records: download the stored bytes by file path. */
 function renderStripped (refs) {
-  attEl.innerHTML = attHeader(refs.length) + refs.map(r => {
+  attEl.innerHTML = attHeader(refs.length) + refs.map((r, i) => {
     const name = r.filename || (r.file_ref || '').split('/').pop() || 'attachment'
-    const url = freezr.getFileUrl(r.file_ref)
     const size = r.size ? `<span class="ec-att-size">${fmtBytes(r.size)}</span>` : ''
     return `
       <div class="ec-att">
         <span class="ec-att-icon">${fileIcon(r.mime_type, name)}</span>
         <span class="ec-att-name" title="${escHtml(name)}">${escHtml(name)}</span>
         ${size}
-        <a class="btn btn-secondary btn-sm" href="${escHtml(url)}" download="${escHtml(name)}" target="_blank" rel="noopener">⬇ Download</a>
+        <button class="btn btn-secondary btn-sm ec-att-stored-dl" data-idx="${i}">⬇ Download</button>
       </div>`
   }).join('')
+
+  attEl.querySelectorAll('.ec-att-stored-dl').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const r = refs[Number(btn.dataset.idx)]
+      if (!r || !r.file_ref) return
+      const name = r.filename || (r.file_ref || '').split('/').pop() || 'attachment'
+      try {
+        btn.disabled = true
+        await downloadStoredFile(r.file_ref, name)
+      } catch (err) {
+        console.warn('Could not download attachment', r.file_ref, err)
+      } finally {
+        btn.disabled = false
+      }
+    })
+  })
 }
 
 /** Attachments embedded in the .eml: build a blob from parsed bytes on click. */
